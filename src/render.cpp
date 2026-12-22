@@ -36,7 +36,7 @@ struct Targets { int w = 0, h = 0; Tex depth, alb, nrm, lit, ao, aoB, vol, volB,
 void resize(Targets& t, int w, int h) {
     if (t.w == w && t.h == h) return;
     for (Tex* x : {&t.depth, &t.alb, &t.nrm, &t.lit, &t.ao, &t.aoB, &t.vol, &t.volB, &t.hist[0], &t.hist[1], &t.blur}) drop(*x); for (auto& x : t.bloom) drop(x); if (t.gbuf) { glDeleteFramebuffers(1, &t.gbuf); glDeleteFramebuffers(1, &t.over); }
-    t.w = w; t.h = h; int hw = (w + 1) / 2, hh = (h + 1) / 2; t.depth = target(w, h, GL_DEPTH_COMPONENT32F, false); t.alb = target(w, h, GL_RGBA8); t.nrm = target(w, h, GL_RGBA16, false); t.lit = target(w, h, GL_RGBA16F); t.ao = target(hw, hh, GL_R8); t.aoB = target(hw, hh, GL_R8); t.vol = target(hw, hh, GL_RGBA16F); t.volB = target(hw, hh, GL_RGBA16F); t.hist[0] = target(w, h, GL_RGBA16F); t.hist[1] = target(w, h, GL_RGBA16F); t.blur = target(w, h, GL_RGBA16F);
+    t.w = w; t.h = h; int hw = (w + 1) / 2, hh = (h + 1) / 2; t.depth = target(w, h, GL_DEPTH_COMPONENT32F, false); t.alb = target(w, h, GL_RGBA8); t.nrm = target(w, h, GL_RGBA16, false); constexpr GLenum F = GL_R11F_G11F_B10F; /* half the memory traffic of RGBA16F, which is what limits built-in graphics */ t.lit = target(w, h, F); t.ao = target(hw, hh, GL_R8); t.aoB = target(hw, hh, GL_R8); t.vol = target(hw, hh, GL_RGBA16F); t.volB = target(hw, hh, GL_RGBA16F); t.hist[0] = target(w, h, F); t.hist[1] = target(w, h, F); t.blur = target(w, h, F);
     for (int k = 0; k < 6; k++) t.bloom[k] = target(std::max(1, w >> (k + 1)), std::max(1, h >> (k + 1)), GL_R11F_G11F_B10F);
     glCreateFramebuffers(1, &t.gbuf); glNamedFramebufferTexture(t.gbuf, GL_COLOR_ATTACHMENT0, t.alb.id, 0); glNamedFramebufferTexture(t.gbuf, GL_COLOR_ATTACHMENT1, t.nrm.id, 0); glNamedFramebufferTexture(t.gbuf, GL_DEPTH_ATTACHMENT, t.depth.id, 0); GLenum b[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1}; glNamedFramebufferDrawBuffers(t.gbuf, 2, b);
     glCreateFramebuffers(1, &t.over); glNamedFramebufferTexture(t.over, GL_COLOR_ATTACHMENT0, t.lit.id, 0); glNamedFramebufferTexture(t.over, GL_DEPTH_ATTACHMENT, t.depth.id, 0);
@@ -59,16 +59,18 @@ void uploadWorld() {
     worldMesh = int(meshes.size()); meshes.push_back({vertexArray(out), int(out.i.size()), true}); glassMesh = upload(world.glass);
     fprintf(stderr, "world: %zu triangles, %zu chunks, %zu solids\n", out.i.size() / 3, chunks.size(), world.solids.size());
 }
+float drawReach = 1; // small details are dropped nearer when the picture is too coarse to show them
 vec3 drawEye; // chunks draw near to far so early depth rejects hidden walls
 void drawWorld(const mat4* vp, int signs = -1) { // signs: -1 everything, 0 opaque only, 1 alpha-tested only
-    std::vector<GLsizei> n; std::vector<const void*> off; if (vp) { vec3 eye = drawEye; std::sort(chunks.begin(), chunks.end(), [&](const Chunk& a, const Chunk& b) { auto d = [&](const Chunk& c) { return len(vmax(vmax(c.lo - eye, eye - c.hi), vec3(0))); }; return d(a) < d(b); }); } vec3 row[4]; float w[4]; if (vp) for (int r = 0; r < 4; r++) { row[r] = {vp->m[r], vp->m[4 + r], vp->m[8 + r]}; w[r] = vp->m[12 + r]; }
+    const float reach = vp ? drawReach : 1; std::vector<GLsizei> n; std::vector<const void*> off; if (vp) { vec3 eye = drawEye; std::sort(chunks.begin(), chunks.end(), [&](const Chunk& a, const Chunk& b) { auto d = [&](const Chunk& c) { return len(vmax(vmax(c.lo - eye, eye - c.hi), vec3(0))); }; return d(a) < d(b); }); } vec3 row[4]; float w[4]; if (vp) for (int r = 0; r < 4; r++) { row[r] = {vp->m[r], vp->m[4 + r], vp->m[8 + r]}; w[r] = vp->m[12 + r]; }
     for (auto& c : chunks) {
         if (signs >= 0 && c.sign != (signs == 1)) continue;
-        if (vp) { if (len(vmax(vmax(c.lo - drawEye, drawEye - c.hi), vec3(0))) > c.range) continue; bool out = false; for (int p = 0; p < 4 && !out; p++) { float s = p & 1 ? -1.f : 1.f; vec3 pn = row[3] + row[p >> 1] * s; float d = w[3] + w[p >> 1] * s; vec3 q(pn.x > 0 ? c.hi.x : c.lo.x, pn.y > 0 ? c.hi.y : c.lo.y, pn.z > 0 ? c.hi.z : c.lo.z); out = dot(pn, q) + d < 0; } if (out) continue; stats.tris += c.count / 3; }
+        if (vp) { if (len(vmax(vmax(c.lo - drawEye, drawEye - c.hi), vec3(0))) > c.range * reach) continue; bool out = false; for (int p = 0; p < 4 && !out; p++) { float s = p & 1 ? -1.f : 1.f; vec3 pn = row[3] + row[p >> 1] * s; float d = w[3] + w[p >> 1] * s; vec3 q(pn.x > 0 ? c.hi.x : c.lo.x, pn.y > 0 ? c.hi.y : c.lo.y, pn.z > 0 ? c.hi.z : c.lo.z); out = dot(pn, q) + d < 0; } if (out) continue; stats.tris += c.count / 3; }
         if (!n.empty() && (const char*)off.back() + n.back() * 4 == (const char*)(intptr_t)(c.first * 4)) n.back() += c.count; else { n.push_back(c.count); off.push_back((const void*)(intptr_t)(size_t(c.first) * 4)); }
     }
     glBindVertexArray(meshes[worldMesh].vao); for (size_t k = 0; k < n.size(); k++) glDrawElements(GL_TRIANGLES, n[k], GL_UNSIGNED_INT, off[k]);
 }
+bool outside(const mat4& vp, vec3 lo, vec3 hi) { for (int p = 0; p < 4; p++) { float s = p & 1 ? -1.f : 1.f; int r = p >> 1; vec3 pn = vec3(vp.m[3], vp.m[7], vp.m[11]) + vec3(vp.m[r], vp.m[4 + r], vp.m[8 + r]) * s; float d = vp.m[15] + vp.m[12 + r] * s; vec3 q(pn.x > 0 ? hi.x : lo.x, pn.y > 0 ? hi.y : lo.y, pn.z > 0 ? hi.z : lo.z); if (dot(pn, q) + d < 0) return true; } return false; }
 void drawList(const Prog& p, const std::vector<Draw>& list) { for (auto& d : list) { if (d.count < 1) continue; p.i("uBase", d.bone); p.i("uStride", d.stride); glBindVertexArray(meshes[d.mesh].vao); glDrawElementsInstanced(GL_TRIANGLES, meshes[d.mesh].count, GL_UNSIGNED_INT, nullptr, d.count); } }
 GLuint shadowTex(int n) { GLuint t; glCreateTextures(GL_TEXTURE_2D, 1, &t); glTextureStorage2D(t, 1, GL_DEPTH_COMPONENT32F, n, n); glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR); glTextureParameteri(t, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE); glTextureParameteri(t, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL); return t; }
 mat4 sunView(vec3 c) { return rigidInverse(lookAlong(c + sunDir * 110, -sunDir)); }
@@ -77,7 +79,7 @@ void bindLighting() { glBindTextureUnit(5, texSun); glBindTextureUnit(6, texDyn)
 void bindMaterials() { glBindTextureUnit(0, texA); glBindTextureUnit(1, texB); glBindTextureUnit(2, texNoise); glBindTextureUnit(4, texSign); }
 GiVolume giInfo;
 void mark(const char* name) { // with profiling on, attributes GPU time since the previous mark to `name`
-    if (!stats.profile) return; static LARGE_INTEGER last, f; LARGE_INTEGER t; glFinish(); QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); if (name) { double ms = double(t.QuadPart - last.QuadPart) * 1e3 / double(f.QuadPart); bool hit = false; for (auto& p : stats.passes) if (!strcmp(p.first, name)) p.second += ms, hit = true; if (!hit) stats.passes.push_back({name, ms}); } last = t;
+    if (!stats.profile) return; static LARGE_INTEGER last, f; LARGE_INTEGER t; glFinish(); QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); if (name) { double ms = double(t.QuadPart - last.QuadPart) * 1e3 / double(f.QuadPart); bool hit = false; for (auto& p : stats.passes) if (!strcmp(p.first, name)) p.second.push_back(ms), hit = true; if (!hit) stats.passes.push_back({name, {ms}}); } last = t;
 }
 
 void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 projVm, bool capture) {
@@ -86,12 +88,12 @@ void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 p
     mat4 clean = proj * view; for (mat4* p : {&proj, &projVm}) { p->m[8] -= jit.x; p->m[9] -= jit.y; }
     mat4 jm = T(jit.x, jit.y, 0); // re-applies this frame's jitter to last frame's clean matrix
     mat4 pv = havePrev && !capture ? prevVP : clean; { mat4 j; j.m[0] = 1; for (int c = 0; c < 4; c++) { pv.m[c * 4] += jm.m[12] * pv.m[c * 4 + 3]; pv.m[c * 4 + 1] += jm.m[13] * pv.m[c * 4 + 3]; } }
-    u.VP = proj * view; u.invVP = inverse(u.VP); u.prevVP = pv; u.vmVP = projVm * view; u.invVmVP = inverse(u.vmVP); u.sunVP = sunVP; u.view = view; vec3 eye = drawEye = rigidInverse(view).col(3);
+    u.VP = proj * view; u.invVP = inverse(u.VP); u.prevVP = pv; u.vmVP = projVm * view; u.invVmVP = inverse(u.vmVP); u.sunVP = sunVP; u.view = view; vec3 eye = drawEye = rigidInverse(view).col(3); drawReach = capture ? 1 : clampf(float(h) / 640, .4f, 1) * (quality.light ? .75f : 1);
     vec3 dc = eye + rigidInverse(view).dir({0, 0, -1}) * 12; mat4 dv = sunView(dc); { float tx = 44.f / DYN; dv.m[12] = std::floor(dv.m[12] / tx) * tx; dv.m[13] = std::floor(dv.m[13] / tx) * tx; } u.dynVP = ortho(44, 44, 40, 180) * dv;
     put(u.cam, eye, s.time); put(u.sun, sunDir, float(frameNo & 1023)); put(u.sunCol, SUN, 1); u.res[0] = float(w); u.res[1] = float(h); u.res[2] = 1.f / w; u.res[3] = 1.f / h; put(u.jit, {jit.x, jit.y, 0}, 0); put(u.giLo, giInfo.lo, 0); put(u.giSize, giInfo.size, 0);
-    std::vector<PointLight> L = s.lights; { std::vector<PointLight> st; for (auto& l : world.lamps) { float fl = l.fire ? 1 + .25f * std::sin(s.time * 13 + l.p.x) + .2f * std::sin(s.time * 29) : 1; st.push_back({l.p, l.r, l.col * fl}); } std::sort(st.begin(), st.end(), [&](auto& a, auto& b) { return len(a.p - eye) - a.r < len(b.p - eye) - b.r; }); for (auto& l : st) if (L.size() < 24) L.push_back(l); }
+    std::vector<PointLight> L = s.lights; { std::vector<PointLight> st; for (auto& l : world.lamps) { float fl = l.fire ? 1 + .25f * std::sin(s.time * 13 + l.p.x) + .2f * std::sin(s.time * 29) : 1; st.push_back({l.p, l.r, l.col * fl}); } std::sort(st.begin(), st.end(), [&](auto& a, auto& b) { return len(a.p - eye) - a.r < len(b.p - eye) - b.r; }); std::erase_if(st, [&](auto& l) { return outside(clean, l.p - vec3(l.r), l.p + vec3(l.r)); }); for (auto& l : st) if (L.size() < 24) L.push_back(l); }
     int nl = int(std::min<size_t>(24, L.size())); for (int k = 0; k < nl; k++) { put(u.lp[k], L[k].p, L[k].r); put(u.lc[k], L[k].c, 0); } for (int k = 0; k < PROBES; k++) put(u.probe[k], PROBE_POS[k], 0);
-    u.misc[0] = float(nl); u.misc[1] = quality.blur; u.misc[2] = 0; u.misc[3] = 0; glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
+    u.misc[0] = float(nl); u.misc[1] = quality.blur; u.misc[2] = quality.light && !capture; u.misc[3] = 0; glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
     uploadBones(s.bones);
 
     glEnable(GL_DEPTH_TEST); glDepthMask(1); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
@@ -172,17 +174,17 @@ void bakeProbes() {
 int upload(const Mesh& m) { meshes.push_back({vertexArray(m), int(m.i.size())}); return int(meshes.size()) - 1; }
 
 void frame(const RenderScene& s, int W, int H, unsigned out) {
-    static GLuint q[2][4]; static int qi = 0; static bool started = false; if (!started) { glGenQueries(4, q[0]); glGenQueries(4, q[1]); started = true; } else if (frameNo > 3) { GLuint64 a = 0, b = 0; glGetQueryObjectui64v(q[0][(qi + 1) % 4], GL_QUERY_RESULT, &a); glGetQueryObjectui64v(q[1][(qi + 1) % 4], GL_QUERY_RESULT, &b); if (b > a) stats.gpuMs = mix(stats.gpuMs, float(b - a) * 1e-6f, .1f); }
+    static GLuint q[2][4]; static int qi = 0; static bool started = false; if (!started) { glGenQueries(4, q[0]); glGenQueries(4, q[1]); started = true; } else if (frameNo > 3) { GLuint64 a = 0, b = 0; glGetQueryObjectui64v(q[0][(qi + 1) % 4], GL_QUERY_RESULT, &a); glGetQueryObjectui64v(q[1][(qi + 1) % 4], GL_QUERY_RESULT, &b); if (b > a) stats.gpuMs = float(b - a) * 1e-6f; }
     glQueryCounter(q[0][qi], GL_TIMESTAMP); stats.tris = 0; frameNo++;
     int w = std::max(64, int(W * quality.scale)), h = std::max(64, int(H * quality.scale)); bool reset = s.cut || mainT.w != w || mainT.h != h; resize(mainT, w, h); Targets& t = mainT; if (reset) havePrev = false;
     float asp = float(w) / h; mark(nullptr); scene(t, s, rigidInverse(s.cam), perspective(s.fov, asp, .05f), perspective(s.vmFov, asp, .02f), false);
     if ((frameNo == 5 || frameNo == 90) && !townDrawn(t) && lighter()) materials(); // again once the full-size screen buffers have taken their share of memory
     int prev = t.cur; t.cur ^= 1; glBindTextureUnit(0, t.lit.id); glBindTextureUnit(1, t.hist[prev].id); glBindTextureUnit(2, t.depth.id); pTaa.use(); pTaa.i("uReset", reset); full(t.hist[t.cur].fbo, w, h); mark("taa");
-    glBindTextureUnit(0, t.hist[t.cur].id); glBindTextureUnit(1, t.depth.id); pBlur.use(); full(t.blur.fbo, w, h);
-    pDown.use(); for (int k = 0; k < 6; k++) { glBindTextureUnit(0, k ? t.bloom[k - 1].id : t.blur.id); pDown.i("uFirst", k == 0); full(t.bloom[k].fbo, t.bloom[k].w, t.bloom[k].h); }
+    glBindTextureUnit(0, t.hist[t.cur].id); glBindTextureUnit(1, t.depth.id); const bool smear = quality.blur > 0 && !quality.light; GLuint sharp = smear ? t.blur.id : t.hist[t.cur].id; if (smear) { pBlur.use(); full(t.blur.fbo, w, h); }
+    pDown.use(); for (int k = 0; k < 6; k++) { glBindTextureUnit(0, k ? t.bloom[k - 1].id : sharp); pDown.i("uFirst", k == 0); full(t.bloom[k].fbo, t.bloom[k].w, t.bloom[k].h); }
     pExpo.use(); glBindTextureUnit(0, t.bloom[5].id); glBindTextureUnit(1, texExpo[expoCur]); pExpo.f("uDt", reset ? -1.f : s.dt); expoCur ^= 1; full(fboExpo[expoCur], 1, 1);
     pUp.use(); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); for (int k = 5; k > 0; k--) { glBindTextureUnit(0, t.bloom[k].id); full(t.bloom[k - 1].fbo, t.bloom[k - 1].w, t.bloom[k - 1].h); } glDisable(GL_BLEND);
-    glBindTextureUnit(0, t.blur.id); glBindTextureUnit(1, t.bloom[0].id); glBindTextureUnit(2, texExpo[expoCur]); glBindTextureUnit(3, t.depth.id); pFinal.use(); pFinal.f4("uGrade", s.hurt, s.desat, s.fade, s.ads); pFinal.f4("uView2", s.letterbox, s.menu, float(W), float(H)); pFinal.f("uSharp", .55f); full(out, W, H);
+    glBindTextureUnit(0, sharp); glBindTextureUnit(1, t.bloom[0].id); glBindTextureUnit(2, texExpo[expoCur]); glBindTextureUnit(3, t.depth.id); pFinal.use(); pFinal.f4("uGrade", s.hurt, s.desat, s.fade, s.ads); pFinal.f4("uView2", s.letterbox, s.menu, float(W), float(H)); pFinal.f("uSharp", .55f); full(out, W, H);
     glQueryCounter(q[1][qi], GL_TIMESTAMP); qi = (qi + 1) % 4; mark("post");
 }
 void beginUi(int w, int h, bool clear, unsigned out) { glBindFramebuffer(GL_FRAMEBUFFER, out); glViewport(0, 0, w, h); glDisable(GL_DEPTH_TEST); if (clear) { glClearColor(.022f, .020f, .016f, 1); glClear(GL_COLOR_BUFFER_BIT); } }

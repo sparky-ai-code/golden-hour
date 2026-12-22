@@ -19,7 +19,7 @@ extern const Tuning TUNING[3];
 enum Act { K_FWD, K_BACK, K_LEFT, K_RIGHT, K_FIRE, K_AIM, K_RELOAD, K_SPRINT, K_CROUCH, K_JUMP, K_RIFLE, K_PISTOL, K_SHOTGUN, K_GRENADE, K_MELEE, K_USE, K_HELP, K_CHAT, K_COUNT };
 extern const wchar_t* const ACT_NAMES[K_COUNT];
 std::wstring keyName(int code);
-struct Settings { float sens = 1, fov = 53, volume = .8f, music = .7f; int quality = 0, level = 1; int key[K_COUNT]; Settings() { resetKeys(); } void resetKeys(); void bind(Act a, int code); bool keysValid() const; bool blur = true, invert = false; std::wstring name; void apply() const; void load(); void save() const; };
+struct Settings { float sens = 1, fov = 53, volume = .8f, music = .7f; int quality = 0, level = 1, rung = 4; int key[K_COUNT]; Settings() { resetKeys(); } void resetKeys(); void bind(Act a, int code); bool keysValid() const; bool blur = true, invert = false; std::wstring name; void apply() const; void load(); void save() const; };
 
 // ---- effects
 struct Particle { vec3 p, v, c; float a = 1, size = .1f, grow = 0, life = 1, age = 0, drag = 0, grav = 0, rot = 0, spin = 0, seed = 0, gain = 1, stretch = 0; PartType type = P_SMOKE; vec3 axis{}; };

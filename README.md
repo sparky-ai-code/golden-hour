@@ -7,7 +7,7 @@ An independent recreation of the look of a browser shooter of the same name, mad
 
 ## Play
 
-Download `GoldenHour.exe` from the latest release and run it. It is a single file that needs Windows 10 or later and an OpenGL 4.5 graphics driver. The exe is unsigned, so SmartScreen may ask you to confirm. On cards with little memory the game switches to lighter textures by itself. If the town does not appear, `GoldenHour-log.txt` next to the exe says why. Add `--windowed` to start in a window. F11 toggles full screen.
+Download `GoldenHour.exe` from the latest release and run it. It is a single file that needs Windows 10 or later and an OpenGL 4.5 graphics driver. The exe is unsigned, so SmartScreen may ask you to confirm. With **Quality** on Automatic, the game measures your graphics card, picks the picture size and effects that hold 60 frames per second, and remembers them for next time. On cards with little memory the game switches to lighter textures by itself. If the town does not appear, `GoldenHour-log.txt` next to the exe says why. Add `--windowed` to start in a window. F11 toggles full screen.
 
 | Key | Action |
 | --- | --- |

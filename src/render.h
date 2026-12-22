@@ -22,7 +22,7 @@ struct RenderScene {
     bool cut = false;               // camera teleported: drop history
     int bone(const mat4& m) { bones.push_back(m); return int(bones.size()) - 1; }
 };
-struct Quality { float scale = .75f; float blur = .6f; };
+struct Quality { float scale = .75f; float blur = .6f; bool light = false; }; // light = cheaper effects for weak graphics
 extern Quality quality;
 
 namespace render {
@@ -37,7 +37,7 @@ void uiTexture(int w, int h, const uint8_t* alpha);
 void drawUi(const std::vector<UiVert>& v, int w, int h);
 extern vec3 sunDir;
 extern int failChecks;              // tests: pretend this many "did the town draw" checks failed
-struct Stats { int tris = 0; float gpuMs = 0; bool profile = false; std::vector<std::pair<const char*, double>> passes; } extern stats;
+struct Stats { int tris = 0; float gpuMs = 0; bool profile = false; std::vector<std::pair<const char*, std::vector<double>>> passes; } extern stats;
 }
 struct GiVolume { int nx, ny, nz; vec3 lo, size; std::vector<float> sh[3]; }; // four floats per probe and channel
 GiVolume bakeGi(vec3 sunDir, vec3 sunCol, const std::vector<vec3>& sky, int skyW, int skyH);
