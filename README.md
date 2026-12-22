@@ -16,7 +16,10 @@ Download `GoldenHour.exe` from the latest release and run it. It is a single fil
 | R, 1 2 3 | Reload, choose weapon |
 | Shift, Ctrl, Space | Sprint, crouch or slide, jump or climb |
 | G, V, E | Grenade, melee, interact |
+| Tab | Hold to see the controls |
+
+Every key and mouse button can be changed under Controls, in the main menu or the pause menu. Difficulty is Easy, Normal or Hard.
 
 ## Build
 
-Build with MinGW-w64 g++: `./build.sh`. Test bot: `./GoldenHour.exe --bot 240 --god`.
+Build with MinGW-w64 g++: `./build.sh`. Tests: `./GoldenHour.exe --keytest` checks rebinding, `--bot 300 --novice` plays the campaign like a beginner.

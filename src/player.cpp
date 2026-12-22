@@ -1,11 +1,12 @@
 #include "game.h"
 struct WeaponDef { const wchar_t* name; int mag, reserve; float interval, damage; bool autoFire; float reload, hip, aim, kick; vec3 hipPos, adsPos, muzzle; float zoom; Sfx sfx; };
 static const WeaponDef DEF[W_COUNT] = {
-    {L"MK-7 VESPER", 30, 180, .082f, 27, true, 2.15f, .021f, .0016f, 1, {.146f, -.182f, -.345f}, {0, -.123f, -.172f}, {0, .046f, -.65f}, .80f, A_RIFLE},
+    {L"MK-7 VESPER", 30, 270, .082f, 27, true, 2.15f, .021f, .0016f, 1, {.146f, -.182f, -.345f}, {0, -.123f, -.172f}, {0, .046f, -.65f}, .80f, A_RIFLE},
     {L"SCIROCCO 9", 15, 120, .145f, 34, false, 1.55f, .017f, .0028f, 1.25f, {.112f, -.128f, -.44f}, {0, -.056f, -.47f}, {0, .032f, -.17f}, .86f, A_PISTOL},
-    {L"TRAMONTANA 12", 7, 42, .82f, 15, false, .52f, .050f, .032f, 3.2f, {.140f, -.170f, -.345f}, {0, -.084f, -.24f}, {0, .050f, -.63f}, .88f, A_SHOTGUN}};
+    {L"TRAMONTANA 12", 7, 56, .82f, 15, false, .52f, .050f, .032f, 3.2f, {.140f, -.170f, -.345f}, {0, -.084f, -.24f}, {0, .050f, -.63f}, .88f, A_SHOTGUN}};
 const wchar_t* weaponName(int w) { return DEF[w].name; }
 int weaponMag(int w) { return DEF[w].mag; }
+int weaponReserve(int w) { return DEF[w].reserve; }
 
 void Game::resetPlayer(vec3 p, float yaw) { Player n; n.p = p; n.yaw = yaw; for (int k = 0; k < W_COUNT; k++) n.mag[k] = DEF[k].mag, n.reserve[k] = DEF[k].reserve; n.weapon = pl.weapon; pl = n; arcs.clear(); cut = true; slow = 1; }
 float Game::fovY() const { float f = set.fov * PI / 180; return f * mix(1, DEF[pl.weapon].zoom, smooth(0, 1, pl.ads)) * (1 + .06f * pl.sprint + (pl.slide > 0 ? .07f : 0)); }
@@ -14,7 +15,7 @@ mat4 Game::camera() const {
     float b = pl.bob * (1 - pl.ads * .85f); c.setCol(3, c.col(3) + c.col(0) * (std::sin(pl.step * PI) * .016f * b) + vec3(0, -std::fabs(std::cos(pl.step * PI)) * .026f * b - pl.land * .09f, 0)); return c * RZ(-pl.roll + n(.9f) * sh * .03f);
 }
 void Game::hurtPlayer(float dmg, vec3 from) {
-    if (!pl.alive || mode != M_PLAY || rescue < 0) return; pl.hp -= dmg; pl.regen = 0; pl.hurt = 1; arcs.push_back({from, 0}); if (arcs.size() > 5) arcs.erase(arcs.begin()); fx.shake = std::max(fx.shake, .22f + dmg * .008f); audio::play(A_HURT, .7f, fx.rng.range(.9f, 1.1f));
+    if (!pl.alive || mode != M_PLAY || safe > 0) return; pl.hp -= dmg * tune().damage; pl.regen = 0; pl.hurt = 1; arcs.push_back({from, 0}); if (arcs.size() > 5) arcs.erase(arcs.begin()); fx.shake = std::max(fx.shake, .22f + dmg * .008f); audio::play(A_HURT, .7f, fx.rng.range(.9f, 1.1f));
     if (pl.hp <= 0) { pl.hp = 0; pl.alive = false; mode = M_DEAD; modeT = 0; audio::music(0); say(V_RESPOND, true); }
 }
 bool Game::bullet(vec3 o, vec3 d, float dmg, bool trace, vec3 from) { // player rounds; returns true when an enemy was struck
@@ -29,7 +30,7 @@ void Game::shoot() {
     for (int k = 0; k < n; k++) { vec3 d = norm(-cam.col(2) + cam.col(0) * (fx.rng.range(-1, 1) * sp) + cam.col(1) * (fx.rng.range(-1, 1) * sp)); any |= bullet(eye, d, w.damage, k == 0 && fx.rng.chance(.55f), mz); } hits += any;
     fx.muzzle(mz, -cam.col(2), pl.weapon == W_SHOTGUN ? .34f : pl.weapon == W_PISTOL ? .17f : .19f); pl.spread = std::min(1.f, pl.spread + .16f); pl.kickV += 9.f * w.kick; pl.bolt = 1; float up = .0082f * w.kick * mix(1.15f, .8f, pl.ads); pl.rx += up; pl.pitch = clampf(pl.pitch + up * .45f, -1.5f, 1.5f); pl.ry += fx.rng.range(-.0042f, .0050f) * w.kick; fx.shake = std::max(fx.shake, .10f * w.kick);
     if (pl.weapon != W_SHOTGUN) { Debris c; c.kind = 0; c.p = eye + cam.dir({mix(.13f, .035f, pl.ads), mix(-.10f, -.055f, pl.ads), -.36f}); c.v = pl.v + cam.dir({fx.rng.range(1.5f, 2.5f), fx.rng.range(1.1f, 2), fx.rng.range(-.3f, .5f)}); c.axis = fx.rng.unit(); c.spin = fx.rng.range(10, 30); c.size = 1.15f; fx.debris.push_back(c); } else later.push_back({.38f, [this] { audio::play(A_PUMP, .7f); Debris c; c.kind = 1; mat4 m = camera(); c.p = m.point({.12f, -.12f, -.34f}); c.v = pl.v + m.dir({2, 1.6f, .2f}); c.axis = fx.rng.unit(); c.spin = 18; fx.debris.push_back(c); }});
-    for (auto& e : foes) if (len(e.p - pl.p) < 45) e.react = std::max(e.react, .5f);
+    for (auto& e : foes) if (e.alive && !e.aware && len(e.p - pl.p) < 24) alert(e, fx.rng.range(.4f, 1.4f));
 }
 void Game::playerUpdate(float dt, const Input& in) {
     const WeaponDef& w = DEF[pl.weapon]; float zoom = mix(1, .72f, pl.ads); pl.yaw = wrapAngle(pl.yaw + in.mx * .0021f * set.sens * zoom); pl.pitch = clampf(pl.pitch - in.my * .0021f * set.sens * zoom * (set.invert ? -1 : 1), -1.5f, 1.5f);
@@ -46,11 +47,11 @@ void Game::playerUpdate(float dt, const Input& in) {
     }
     pl.land = damp(pl.land, 0, 8, dt); pl.eye = damp(pl.eye, pl.slide > 0 ? .85f : pl.crouch ? 1.08f : 1.65f, 12, dt); float gs = len(flat(pl.v)); pl.bob = damp(pl.bob, pl.ground && pl.slide <= 0 ? sat(gs / 5) * (1 + .5f * pl.sprint) : 0, 8, dt); if (pl.ground && pl.slide <= 0 && gs > .5f) { float o = pl.step; pl.step += gs * dt / (sprint ? 1.25f : .95f); if (int(o) != int(pl.step)) audio::play(A_STEP, sprint ? .42f : pl.crouch ? .12f : .26f, fx.rng.range(.88f, 1.12f)); } pl.roll = damp(pl.roll, in.side * .012f + (pl.slide > 0 ? .05f : 0), 7, dt);
     // recoil springs
-    pl.kickV += (-210 * pl.kick - 24 * pl.kickV) * dt; pl.kick += pl.kickV * dt; pl.rx = damp(pl.rx, 0, 9, dt); pl.ry = damp(pl.ry, 0, 9, dt); pl.spread = damp(pl.spread, 0, 5, dt); pl.bolt = damp(pl.bolt, 0, 26, dt); pl.fireT -= dt; pl.hurt = damp(pl.hurt, 0, 2.2f, dt); pl.regen += dt; if (pl.regen > 2.8f && pl.hp < 100) pl.hp = std::min(100.f, pl.hp + 34 * dt); audio::muffle(sat((34 - pl.hp) / 34) * .8f);
+    pl.kickV += (-210 * pl.kick - 24 * pl.kickV) * dt; pl.kick += pl.kickV * dt; pl.rx = damp(pl.rx, 0, 9, dt); pl.ry = damp(pl.ry, 0, 9, dt); pl.spread = damp(pl.spread, 0, 5, dt); pl.bolt = damp(pl.bolt, 0, 26, dt); pl.fireT -= dt; pl.hurt = damp(pl.hurt, 0, 2.2f, dt); pl.regen += dt; if (pl.regen > 2.2f && pl.hp < 100) pl.hp = std::min(100.f, pl.hp + 40 * dt); audio::muffle(sat((34 - pl.hp) / 34) * .8f);
     if (pl.reload > 0) {
         pl.reload -= dt; float t = 1 - pl.reload / pl.reloadLen; int need = w.mag - pl.mag[pl.weapon];
         if (pl.weapon == W_SHOTGUN) { if (pl.reload <= 0) { if (pl.reserve[2] > 0 && need > 0) { pl.mag[2]++; pl.reserve[2]--; need--; audio::play(A_RELOAD_IN, .6f, 1.25f); } pl.reload = need > 0 && pl.reserve[2] > 0 && !(in.fire && pl.mag[2] > 0) ? w.reload : 0; if (pl.reload <= 0) audio::play(A_PUMP, .7f); } }
-        else { if (t > .22f && !pl.magDropped) { pl.magDropped = true; audio::play(A_RELOAD_OUT, .7f); Debris m; m.kind = 3 + pl.weapon; mat4 c = camera(); m.p = c.point({.05f, -.22f, -.42f}); m.v = pl.v + vec3(0, -.8f, 0); m.axis = c.col(0); m.spin = 3; m.life = 14; fx.debris.push_back(m); } if (t > .60f && !pl.magIn) { pl.magIn = true; audio::play(A_RELOAD_IN, .75f); int take = std::min(need, pl.reserve[pl.weapon]); pl.mag[pl.weapon] += take; pl.reserve[pl.weapon] -= take; later.push_back({pl.reloadLen * .17f, [] { audio::play(A_BOLT, .7f); }}); } }
+        else { if (t > .22f && !pl.magDropped) { pl.magDropped = true; audio::play(A_RELOAD_OUT, .7f); Debris m; m.kind = 3 + pl.weapon; mat4 c = camera(); m.p = c.point({.05f, -.22f, -.42f}); m.v = pl.v + vec3(0, -.8f, 0); m.axis = c.col(0); m.spin = 3; m.life = 14; fx.debris.push_back(m); } if (t > .60f && !pl.magIn) { pl.magIn = true; audio::play(A_RELOAD_IN, .75f); int take = std::min(need, pl.reserve[pl.weapon]); pl.mag[pl.weapon] += take; if (pl.weapon != W_PISTOL) pl.reserve[pl.weapon] -= take; later.push_back({pl.reloadLen * .17f, [] { audio::play(A_BOLT, .7f); }}); } }
     } else if ((in.reload || (pl.mag[pl.weapon] == 0 && pl.fireT < -.12f && !in.fire)) && pl.mag[pl.weapon] < w.mag && pl.reserve[pl.weapon] > 0 && pl.swap <= 0 && pl.melee <= 0) { pl.reload = pl.reloadLen = w.reload; pl.magDropped = pl.magIn = false; }
     int want = in.weapon; if (in.wheel) want = (pl.weapon + (in.wheel > 0 ? W_COUNT - 1 : 1)) % W_COUNT; if (want >= 0 && want < W_COUNT && want != pl.weapon && pl.swap <= 0) { pl.next = want; pl.swap = .56f; pl.reload = 0; audio::play(A_PIN, .4f, .7f); } if (pl.swap > 0) { pl.swap -= dt; if (pl.swap < .28f && pl.next >= 0) { pl.weapon = pl.next; pl.next = -1; pl.kick = 0; } }
     bool can = pl.fireT <= 0 && pl.swap <= 0 && pl.melee <= 0 && pl.throwT <= 0 && pl.sprint < .45f && pl.mantle <= 0; if (can && (w.autoFire ? in.fire : in.firePressed) && (pl.reload <= 0 || (pl.weapon == W_SHOTGUN && pl.mag[2] > 0))) { if (pl.weapon == W_SHOTGUN) pl.reload = 0; shoot(); }
