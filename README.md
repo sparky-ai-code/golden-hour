@@ -7,7 +7,7 @@ An independent recreation of the look of a browser shooter of the same name, mad
 
 ## Play
 
-Download `GoldenHour.exe` from the latest release and run it. It is a single file that needs Windows 10 or later and an OpenGL 4.5 graphics driver. The exe is unsigned, so SmartScreen may ask you to confirm. Add `--windowed` to start in a window. F11 toggles full screen.
+Download `GoldenHour.exe` from the latest release and run it. It is a single file that needs Windows 10 or later and an OpenGL 4.5 graphics driver. The exe is unsigned, so SmartScreen may ask you to confirm. On cards with little memory the game switches to lighter textures by itself. If the town does not appear, `GoldenHour-log.txt` next to the exe says why. Add `--windowed` to start in a window. F11 toggles full screen.
 
 | Key | Action |
 | --- | --- |
@@ -38,7 +38,7 @@ Up to ten people on the same Wi-Fi, cable or hotspot can play together. No inter
 | Capture the flag | First team to three |
 | Arsenal | Every takedown hands you the next weapon |
 
-If friends cannot see your room, allow Golden Hour in Windows Firewall for private networks. Windows asks the first time you open one. Everyone needs the same version of the game.
+Windows Firewall blocks the game until you allow it, on every PC that plays. The game checks this when you open **Play on your network** and offers **Allow it**, which adds one rule for this exe and for PCs on your local network only. If a room still does not show up, check that both PCs use the same Wi-Fi, because guest networks often keep PCs apart, and turn off any VPN.
 
 ## Build
 

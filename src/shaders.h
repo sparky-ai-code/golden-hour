@@ -118,22 +118,19 @@ void main(){float phi=(uv.x-.5)*2.*PI,th=uv.y*PI;vec3 d=vec3(sin(phi)*sin(th),co
 
 // ---------------------------------------------------------------- geometry
 static const char* GEO_VS = R"(
-layout(location=0) in vec3 aP; layout(location=1) in vec4 aN; layout(location=2) in vec2 aUV; layout(location=3) in vec4 aC; layout(location=4) in uvec4 aM;
-layout(std430,binding=1) readonly buffer Bones{mat4 bones[];};
+layout(location=0) in vec3 aP; layout(location=1) in vec4 aN; layout(location=2) in vec2 aUV; layout(location=3) in vec4 aC; layout(location=4) in vec4 aM;
+layout(binding=13) uniform samplerBuffer tBones; mat4 bone(int i){i*=4;return mat4(texelFetch(tBones,i),texelFetch(tBones,i+1),texelFetch(tBones,i+2),texelFetch(tBones,i+3));}
 uniform mat4 uMVP; uniform int uBase, uStride;
 out vec3 vW; out vec3 vN; out vec2 vUV; out vec4 vC; flat out uint vMat; out float vWear; out vec3 vL;
-void main(){ mat4 m=bones[uBase+int(aM.y)+gl_InstanceID*uStride]; vec4 w=m*vec4(aP,1);
+void main(){ mat4 m=bone(uBase+int(aM.y+.5)+gl_InstanceID*uStride); vec4 w=m*vec4(aP,1);
  if(aC.a>0.){float t=uCam.w;w.xyz+=aC.a*vec3(sin(t*1.3+w.x*.9+w.y)+.4*sin(t*4.1+w.z*2.),.3*sin(t*2.3+w.x*1.7),cos(t*1.1+w.z*.8+w.y))*.10;}
- vW=w.xyz; vN=mat3(m)*aN.xyz; vUV=aUV; vC=vec4(pow(aC.rgb,vec3(2.2)),aC.a); vMat=aM.x; vWear=float(aM.z)/255.; vL=aP; gl_Position=uMVP*w; })";
+ vW=w.xyz; vN=mat3(m)*aN.xyz; vUV=aUV; vC=vec4(pow(aC.rgb,vec3(2.2)),aC.a); vMat=uint(aM.x+.5); vWear=aM.z/255.; vL=aP; gl_Position=uMVP*w; })";
 
 static const char* DEPTH_FS = R"(
 in vec2 vUV; flat in uint vMat; layout(binding=4) uniform sampler2D tSign;
 void main(){ if(vMat==22u && texture(tSign,vUV).a<.5) discard; if(vMat==23u) discard; })";
 
 static const char* GBUF_FS = R"(
-#ifndef ALPHA_TEST
-layout(early_fragment_tests) in;
-#endif
 in vec3 vW; in vec3 vN; in vec2 vUV; in vec4 vC; flat in uint vMat; in float vWear; in vec3 vL;
 layout(binding=0) uniform sampler2DArray tA; layout(binding=1) uniform sampler2DArray tB; layout(binding=2) uniform sampler2D tNoise; layout(binding=4) uniform sampler2D tSign;
 uniform vec4 uMatP[32]; // 1/tile, metal, roughness scale, normal strength

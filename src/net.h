@@ -64,6 +64,7 @@ int ping(int id);                                                    // millisec
 std::wstring adapterHint();                                          // e.g. "192.168.1.x", shown so people can compare networks
 struct Totals { size_t sent = 0, received = 0, resent = 0, dropped = 0; };
 Totals totals();
+extern bool hearBroadcast;                                           // tests: false stands in for a router that swallows broadcasts
 extern bool skipLoopback;                                            // tests: prove that real broadcast finds rooms
 extern float simulateLoss;                                           // tests: fraction of incoming packets to discard
 }

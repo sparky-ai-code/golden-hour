@@ -13,4 +13,4 @@ done
 wait
 [ -f obj/fail ] && exit 1
 RES=""; [ -f assets/game.rc ] && { [ -f obj/res.o ] && [ -z "$(find assets -newer obj/res.o)" ] || windres -I assets assets/game.rc obj/res.o; RES=obj/res.o; }
-g++ obj/[!r]*.o obj/render.o $RES -o GoldenHour.exe -static -mwindows -lopengl32 -lgdi32 -lwinmm -lws2_32 && echo built
+g++ obj/[!r]*.o obj/render.o $RES -o GoldenHour.exe -static -mwindows -lopengl32 -lgdi32 -lwinmm -lws2_32 -lole32 -loleaut32 -lshell32 && echo built

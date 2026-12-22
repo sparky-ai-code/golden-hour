@@ -5,15 +5,17 @@
 #include <map>
 
 [[noreturn]] void fatal(const std::string& msg);
+void note(const std::string& msg);
 Quality quality;
 namespace render {
 vec3 sunDir = norm({-.80f, .47f, .42f});
-Stats stats;
+Stats stats; int failChecks = 0;
 namespace {
 const vec3 SUN(13.6f, 9.0f, 4.6f);
-constexpr int SHADOW = 4096, DYN = 1024, LAYER = 1024, CUBE = 128, PROBES = 4;
+constexpr int SHADOW = 4096, DYN = 1024, CUBE = 128, PROBES = 4;
 Prog pTex, pNoise, pSky, pGeo, pGeoSign, pDepth, pDepthSolid, pAO, pAOBlur, pVol, pLight, pGlass, pPart, pDecal, pTaa, pBlur, pDown, pUp, pExpo, pFinal, pUi;
-GLuint emptyVao, texA, texB, texNoise, texSky, texSign, texSun, texDyn, texGi[3], texCube, texExpo[2], fboSun, fboDyn, fboExpo[2], ubo, boneBuf, partBuf, uiVao, uiBuf, uiTex;
+GLuint emptyVao, texA, texB, texNoise, texSky, texSign, texSun, texDyn, texGi[3], texCube, texExpo[2], fboSun, fboDyn, fboExpo[2], ubo, boneBuf, partBuf, uiVao, uiBuf, uiTex, texBones;
+int layer = 1024; // material texture size; halved on graphics cards that cannot hold the full set
 int expoCur = 0; uint32_t frameNo = 0; mat4 sunVP, prevVP; bool havePrev = false;
 struct GpuMesh { GLuint vao; int count; bool chunked = false; };
 std::vector<GpuMesh> meshes;
@@ -42,11 +44,12 @@ void resize(Targets& t, int w, int h) {
 Prog prog(const char* n, const char* vs, const std::string& fs) { return {buildProgram(n, std::string(COMMON) + vs, fs.empty() ? "" : std::string(COMMON) + fs)}; }
 void full(GLuint fbo, int w, int h) { glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h); glBindVertexArray(emptyVao); glDrawArrays(GL_TRIANGLES, 0, 3); }
 GLuint vertexArray(const Mesh& m) {
-    GLuint b[2], a; glCreateBuffers(2, b); glNamedBufferStorage(b[0], GLsizeiptr(std::max<size_t>(1, m.v.size()) * sizeof(Vertex)), m.v.empty() ? nullptr : m.v.data(), 0); glNamedBufferStorage(b[1], GLsizeiptr(std::max<size_t>(1, m.i.size()) * 4), m.i.empty() ? nullptr : m.i.data(), 0);
+    GLuint b[2], a; glCreateBuffers(2, b); glNamedBufferData(b[0], GLsizeiptr(std::max<size_t>(1, m.v.size()) * sizeof(Vertex)), m.v.empty() ? nullptr : m.v.data(), GL_STATIC_DRAW); glNamedBufferData(b[1], GLsizeiptr(std::max<size_t>(1, m.i.size()) * 4), m.i.empty() ? nullptr : m.i.data(), GL_STATIC_DRAW);
     glCreateVertexArrays(1, &a); glVertexArrayVertexBuffer(a, 0, b[0], 0, sizeof(Vertex)); glVertexArrayElementBuffer(a, b[1]);
     for (int k = 0; k < 5; k++) { glEnableVertexArrayAttrib(a, k); glVertexArrayAttribBinding(a, k, 0); }
-    glVertexArrayAttribFormat(a, 0, 3, GL_FLOAT, 0, 0); glVertexArrayAttribFormat(a, 1, 4, GL_INT_2_10_10_10_REV, 1, 12); glVertexArrayAttribFormat(a, 2, 2, GL_FLOAT, 0, 16); glVertexArrayAttribFormat(a, 3, 4, GL_UNSIGNED_BYTE, 1, 24); glVertexArrayAttribIFormat(a, 4, 4, GL_UNSIGNED_BYTE, 28); return a;
+    glVertexArrayAttribFormat(a, 0, 3, GL_FLOAT, 0, 0); glVertexArrayAttribFormat(a, 1, 4, GL_INT_2_10_10_10_REV, 1, 12); glVertexArrayAttribFormat(a, 2, 2, GL_FLOAT, 0, 16); glVertexArrayAttribFormat(a, 3, 4, GL_UNSIGNED_BYTE, 1, 24); glVertexArrayAttribFormat(a, 4, 4, GL_UNSIGNED_BYTE, 0, 28); return a;
 }
+void uploadBones(const std::vector<mat4>& b) { glNamedBufferData(boneBuf, GLsizeiptr(b.size() * sizeof(mat4)), b.data(), GL_STREAM_DRAW); glTextureBuffer(texBones, GL_RGBA32F, boneBuf); glBindTextureUnit(13, texBones); }
 // Group world triangles into 12 m cells so off-screen parts of town are skipped.
 void uploadWorld() {
     const Mesh& m = world.mesh; std::map<std::array<int, 3>, std::vector<uint32_t>> cells; static const float RANGE[4] = {1e9f, 62, 26, 1e9f};
@@ -64,7 +67,7 @@ void drawWorld(const mat4* vp, int signs = -1) { // signs: -1 everything, 0 opaq
         if (vp) { if (len(vmax(vmax(c.lo - drawEye, drawEye - c.hi), vec3(0))) > c.range) continue; bool out = false; for (int p = 0; p < 4 && !out; p++) { float s = p & 1 ? -1.f : 1.f; vec3 pn = row[3] + row[p >> 1] * s; float d = w[3] + w[p >> 1] * s; vec3 q(pn.x > 0 ? c.hi.x : c.lo.x, pn.y > 0 ? c.hi.y : c.lo.y, pn.z > 0 ? c.hi.z : c.lo.z); out = dot(pn, q) + d < 0; } if (out) continue; stats.tris += c.count / 3; }
         if (!n.empty() && (const char*)off.back() + n.back() * 4 == (const char*)(intptr_t)(c.first * 4)) n.back() += c.count; else { n.push_back(c.count); off.push_back((const void*)(intptr_t)(size_t(c.first) * 4)); }
     }
-    glBindVertexArray(meshes[worldMesh].vao); glMultiDrawElements(GL_TRIANGLES, n.data(), GL_UNSIGNED_INT, off.data(), GLsizei(n.size()));
+    glBindVertexArray(meshes[worldMesh].vao); for (size_t k = 0; k < n.size(); k++) glDrawElements(GL_TRIANGLES, n[k], GL_UNSIGNED_INT, off[k]);
 }
 void drawList(const Prog& p, const std::vector<Draw>& list) { for (auto& d : list) { if (d.count < 1) continue; p.i("uBase", d.bone); p.i("uStride", d.stride); glBindVertexArray(meshes[d.mesh].vao); glDrawElementsInstanced(GL_TRIANGLES, meshes[d.mesh].count, GL_UNSIGNED_INT, nullptr, d.count); } }
 GLuint shadowTex(int n) { GLuint t; glCreateTextures(GL_TEXTURE_2D, 1, &t); glTextureStorage2D(t, 1, GL_DEPTH_COMPONENT32F, n, n); glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR); glTextureParameteri(t, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE); glTextureParameteri(t, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL); return t; }
@@ -89,7 +92,7 @@ void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 p
     std::vector<PointLight> L = s.lights; { std::vector<PointLight> st; for (auto& l : world.lamps) { float fl = l.fire ? 1 + .25f * std::sin(s.time * 13 + l.p.x) + .2f * std::sin(s.time * 29) : 1; st.push_back({l.p, l.r, l.col * fl}); } std::sort(st.begin(), st.end(), [&](auto& a, auto& b) { return len(a.p - eye) - a.r < len(b.p - eye) - b.r; }); for (auto& l : st) if (L.size() < 24) L.push_back(l); }
     int nl = int(std::min<size_t>(24, L.size())); for (int k = 0; k < nl; k++) { put(u.lp[k], L[k].p, L[k].r); put(u.lc[k], L[k].c, 0); } for (int k = 0; k < PROBES; k++) put(u.probe[k], PROBE_POS[k], 0);
     u.misc[0] = float(nl); u.misc[1] = quality.blur; u.misc[2] = 0; u.misc[3] = 0; glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
-    glNamedBufferData(boneBuf, GLsizeiptr(s.bones.size() * sizeof(mat4)), s.bones.data(), GL_STREAM_DRAW); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, boneBuf);
+    uploadBones(s.bones);
 
     glEnable(GL_DEPTH_TEST); glDepthMask(1); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
     if (!capture) { // moving things cast onto the static sun map through a small camera-centred map
@@ -118,20 +121,30 @@ void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 p
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); prevVP = clean; havePrev = true; mark("glass and particles");
     }
 }
+bool materials() { // paints every surface texture at the current size; false if the graphics card ran out of memory
+    while (glGetError() != GL_NO_ERROR) {} if (texA) { glDeleteTextures(1, &texA); glDeleteTextures(1, &texB); } int levels = 1; while (layer >> levels) levels++; auto arr = [&](GLuint& t) { glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &t); glTextureStorage3D(t, levels, GL_RGBA8, layer, layer, M_TEXTURED_LAYERS); glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameterf(t, GL_TEXTURE_MAX_ANISOTROPY, 4); }; arr(texA); arr(texB);
+    struct MP { float tile, amp, metal, rough, normal; }; // normal amplitude in metres per tile
+    static const MP mp[M_COUNT] = {{3.0f, .030f, 0, 1, 1}, {2.6f, .030f, 0, 1, 1}, {1.35f, .050f, 0, 1, 1.15f}, {4.4f, .014f, 0, 1, 1}, {2, .010f, 0, 1, 1}, {1, .008f, 0, 1, 1}, {1, .008f, 0, 1, 1}, {1.6f, .05f, 0, 1, 1}, {1.5f, .003f, 0, 1, 1}, {.42f, .0006f, .40f, 1, 1}, {.050f, .0014f, 0, 1, 1}, {.07f, .0009f, 0, 1, 1}, {1.0f, .022f, 0, 1, 1}, {1.44f, .003f, 0, 1, 1}, {1.6f, .09f, 0, 1, 1}, {.62f, .022f, 0, 1, 1}, {8, .5f, 0, 1, 1}, {.45f, .003f, 0, 1, 1}, {1, .01f, 0, 1, 1}, {.42f, .0025f, .15f, 1, 1}, {1, .001f, 0, 1, 1}, {2.4f, .010f, .25f, 1, 1}};
+    GLuint fbo; glCreateFramebuffers(1, &fbo); GLenum b2[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1}; glNamedFramebufferDrawBuffers(fbo, 2, b2); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo); pTex.use();
+    for (int k = 0; k < M_TEXTURED_LAYERS; k++) { glNamedFramebufferTextureLayer(fbo, GL_COLOR_ATTACHMENT0, texA, 0, k); glNamedFramebufferTextureLayer(fbo, GL_COLOR_ATTACHMENT1, texB, 0, k); pTex.i("uLayer", k); pTex.f("uTile", mp[k].tile); pTex.f("uAmp", mp[k].amp); full(fbo, layer, layer); glFlush(); }
+    glGenerateTextureMipmap(texA); glGenerateTextureMipmap(texB); float P[32][4] = {}; for (int k = 0; k < M_COUNT; k++) { P[k][0] = mp[k].tile > 0 ? 1 / mp[k].tile : 1; P[k][1] = mp[k].metal; P[k][2] = mp[k].rough; P[k][3] = mp[k].normal; } for (const Prog& g : {pGeo, pGeoSign}) { g.use(); glUniform4fv(g.loc("uMatP"), 32, &P[0][0]); } glDeleteFramebuffers(1, &fbo); glFinish(); GLenum e = glGetError(); if (e) note("material textures at " + std::to_string(layer) + ": OpenGL error " + std::to_string(e)); return !e;
+}
+bool lighter() { if (layer <= 128) return false; layer /= 2; note("using lighter textures: " + std::to_string(layer)); return true; }
+// Old drivers can drop the town's draw calls without reporting anything, which leaves only sky. The depth buffer tells: sky is exactly 0.
+bool townDrawn(const Targets& t) {
+    std::vector<float> d(size_t(t.w) * size_t(t.h)); glBindFramebuffer(GL_FRAMEBUFFER, t.gbuf); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(0, 0, t.w, t.h, GL_DEPTH_COMPONENT, GL_FLOAT, d.data()); size_t n = 0; for (float x : d) n += x > 0 && x <= .5f;
+    bool ok = n > d.size() / 50; if (failChecks > 0) { failChecks--; ok = false; } if (!ok) note("the town did not draw: " + std::to_string(n) + " of " + std::to_string(d.size()) + " pixels, OpenGL error " + std::to_string(glGetError())); return ok;
+}
 } // namespace
 
 void initCore() {
-    glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE); glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS); glCreateVertexArrays(1, &emptyVao); glCreateBuffers(1, &ubo); glNamedBufferData(ubo, sizeof(FrameUbo), nullptr, GL_DYNAMIC_DRAW); glCreateBuffers(1, &boneBuf); glCreateBuffers(1, &partBuf);
+    glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE); glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS); glCreateVertexArrays(1, &emptyVao); glCreateBuffers(1, &ubo); glNamedBufferData(ubo, sizeof(FrameUbo), nullptr, GL_DYNAMIC_DRAW); glCreateBuffers(1, &boneBuf); glCreateTextures(GL_TEXTURE_BUFFER, 1, &texBones); glCreateBuffers(1, &partBuf);
     pUi = prog("ui", UI_VS, UI_FS); glCreateBuffers(1, &uiBuf); glCreateVertexArrays(1, &uiVao); glVertexArrayVertexBuffer(uiVao, 0, uiBuf, 0, sizeof(UiVert)); for (int k = 0; k < 3; k++) { glEnableVertexArrayAttrib(uiVao, k); glVertexArrayAttribBinding(uiVao, k, 0); } glVertexArrayAttribFormat(uiVao, 0, 2, GL_FLOAT, 0, 0); glVertexArrayAttribFormat(uiVao, 1, 2, GL_FLOAT, 0, 8); glVertexArrayAttribFormat(uiVao, 2, 4, GL_UNSIGNED_BYTE, 1, 16);
 }
 void initMaterials() {
     std::string L = LIGHT_LIB; pTex = prog("tex", FULL_VS, TEX_FS); pNoise = prog("noise", FULL_VS, NOISE_FS); pSky = prog("sky", FULL_VS, SKY_FS); pGeo = prog("geo", GEO_VS, GBUF_FS); pGeoSign = prog("geosign", GEO_VS, std::string("#define ALPHA_TEST\n") + GBUF_FS); pDepth = prog("depth", GEO_VS, DEPTH_FS); pDepthSolid = prog("depthsolid", GEO_VS, "void main(){}"); pAO = prog("ao", FULL_VS, AO_FS); pAOBlur = prog("aoblur", FULL_VS, AOBLUR_FS); pVol = prog("vol", FULL_VS, L + VOL_FS); pLight = prog("light", FULL_VS, L + LIGHT_FS); pGlass = prog("glass", GEO_VS, L + GLASS_FS); pPart = prog("part", (L + PART_VS).c_str(), PART_FS); pDecal = prog("decal", DECAL_VS, DECAL_FS); pTaa = prog("taa", FULL_VS, TAA_FS); pBlur = prog("blur", FULL_VS, BLUR_FS); pDown = prog("down", FULL_VS, DOWN_FS); pUp = prog("up", FULL_VS, UP_FS); pExpo = prog("expo", FULL_VS, EXPO_FS); pFinal = prog("final", FULL_VS, FINAL_FS);
-    auto arr = [&](GLuint& t) { glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &t); glTextureStorage3D(t, 11, GL_RGBA8, LAYER, LAYER, M_TEXTURED_LAYERS); glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameterf(t, GL_TEXTURE_MAX_ANISOTROPY, 4); }; arr(texA); arr(texB);
-    struct MP { float tile, amp, metal, rough, normal; }; // normal amplitude in metres per tile
-    static const MP mp[M_COUNT] = {{3.0f, .030f, 0, 1, 1}, {2.6f, .030f, 0, 1, 1}, {1.35f, .050f, 0, 1, 1.15f}, {4.4f, .014f, 0, 1, 1}, {2, .010f, 0, 1, 1}, {1, .008f, 0, 1, 1}, {1, .008f, 0, 1, 1}, {1.6f, .05f, 0, 1, 1}, {1.5f, .003f, 0, 1, 1}, {.42f, .0006f, .40f, 1, 1}, {.050f, .0014f, 0, 1, 1}, {.07f, .0009f, 0, 1, 1}, {1.0f, .022f, 0, 1, 1}, {1.44f, .003f, 0, 1, 1}, {1.6f, .09f, 0, 1, 1}, {.62f, .022f, 0, 1, 1}, {8, .5f, 0, 1, 1}, {.45f, .003f, 0, 1, 1}, {1, .01f, 0, 1, 1}, {.42f, .0025f, .15f, 1, 1}, {1, .001f, 0, 1, 1}, {2.4f, .010f, .25f, 1, 1}};
-    GLuint fbo; glCreateFramebuffers(1, &fbo); GLenum b2[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1}; glNamedFramebufferDrawBuffers(fbo, 2, b2); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo); pTex.use();
-    for (int k = 0; k < M_TEXTURED_LAYERS; k++) { glNamedFramebufferTextureLayer(fbo, GL_COLOR_ATTACHMENT0, texA, 0, k); glNamedFramebufferTextureLayer(fbo, GL_COLOR_ATTACHMENT1, texB, 0, k); pTex.i("uLayer", k); pTex.f("uTile", mp[k].tile); pTex.f("uAmp", mp[k].amp); full(fbo, LAYER, LAYER); glFlush(); }
-    glGenerateTextureMipmap(texA); glGenerateTextureMipmap(texB); float P[32][4] = {}; for (int k = 0; k < M_COUNT; k++) { P[k][0] = mp[k].tile > 0 ? 1 / mp[k].tile : 1; P[k][1] = mp[k].metal; P[k][2] = mp[k].rough; P[k][3] = mp[k].normal; } for (const Prog& g : {pGeo, pGeoSign}) { g.use(); glUniform4fv(g.loc("uMatP"), 32, &P[0][0]); }
+    if (GLint kb = 0; glGetIntegerv(0x9047, &kb), glGetError() == GL_NO_ERROR && kb > 0) { note("graphics memory: " + std::to_string(kb / 1024) + " MB"); if (kb < 1200000) layer = 512; } // NVIDIA reports dedicated memory; other makers have no equal, so for them the checks below decide
+    while (!materials() && lighter()) {}
     glCreateTextures(GL_TEXTURE_2D, 1, &texNoise); glTextureStorage2D(texNoise, 11, GL_RGBA8, 1024, 1024); glTextureParameteri(texNoise, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); GLuint f1; glCreateFramebuffers(1, &f1); glNamedFramebufferTexture(f1, GL_COLOR_ATTACHMENT0, texNoise, 0); pNoise.use(); full(f1, 1024, 1024); glGenerateTextureMipmap(texNoise);
     glCreateTextures(GL_TEXTURE_2D, 1, &texSky); glTextureStorage2D(texSky, 11, GL_RGBA16F, 2048, 1024); glTextureParameteri(texSky, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameteri(texSky, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); glNamedFramebufferTexture(f1, GL_COLOR_ATTACHMENT0, texSky, 0); FrameUbo u{}; put(u.sun, sunDir, 0); glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindTextureUnit(0, texNoise); pSky.use(); full(f1, 2048, 1024); glGenerateTextureMipmap(texSky);
     auto px = renderSignAtlas(); glCreateTextures(GL_TEXTURE_2D, 1, &texSign); glTextureStorage2D(texSign, 8, GL_RGBA8, SIGN_ATLAS, SIGN_ATLAS); glTextureSubImage2D(texSign, 0, 0, 0, SIGN_ATLAS, SIGN_ATLAS, GL_RGBA, GL_UNSIGNED_BYTE, px.data()); glTextureParameteri(texSign, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameterf(texSign, GL_TEXTURE_MAX_ANISOTROPY, 8); glGenerateTextureMipmap(texSign);
@@ -143,7 +156,7 @@ void initWorld() {
     uploadWorld();
     vec3 lo(1e9f), hi(-1e9f); mat4 v = sunView({0, 0, -46}); for (int k = 0; k < 8; k++) { vec3 p = v.point({k & 1 ? 38.f : -38.f, k & 2 ? 20.f : -3.f, k & 4 ? 14.f : -106.f}); lo = vmin(lo, p); hi = vmax(hi, p); }
     v = T(-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, 0) * v; sunVP = ortho(hi.x - lo.x, hi.y - lo.y, -hi.z - 60, -lo.z + 5) * v;
-    std::vector<mat4> id{mat4()}; glNamedBufferData(boneBuf, sizeof(mat4), id.data(), GL_STREAM_DRAW); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, boneBuf); float one = 1; glClearNamedFramebufferfv(fboSun, GL_DEPTH, 0, &one); glBindFramebuffer(GL_FRAMEBUFFER, fboSun); glViewport(0, 0, SHADOW, SHADOW); glEnable(GL_DEPTH_TEST); glDepthMask(1); glDepthFunc(GL_LESS); glDisable(GL_CULL_FACE); pDepth.use(); pDepth.m("uMVP", sunVP.m); pDepth.i("uBase", 0); pDepth.i("uStride", 0); glBindTextureUnit(4, texSign); drawWorld(nullptr);
+    uploadBones({mat4()}); float one = 1; glClearNamedFramebufferfv(fboSun, GL_DEPTH, 0, &one); glBindFramebuffer(GL_FRAMEBUFFER, fboSun); glViewport(0, 0, SHADOW, SHADOW); glEnable(GL_DEPTH_TEST); glDepthMask(1); glDepthFunc(GL_LESS); glDisable(GL_CULL_FACE); pDepth.use(); pDepth.m("uMVP", sunVP.m); pDepth.i("uBase", 0); pDepth.i("uStride", 0); glBindTextureUnit(4, texSign); drawWorld(nullptr);
     const int lod = 5, sw = 2048 >> lod, sh = 1024 >> lod; std::vector<vec3> sky(size_t(sw) * sh); std::vector<float> raw(sky.size() * 4); glBindTexture(GL_TEXTURE_2D, texSky); glGetTexImage(GL_TEXTURE_2D, lod, GL_RGBA, GL_FLOAT, raw.data()); for (size_t k = 0; k < sky.size(); k++) sky[k] = {raw[k * 4], raw[k * 4 + 1], raw[k * 4 + 2]};
     giInfo = bakeGi(sunDir, SUN, sky, sw, sh);
     for (int c = 0; c < 3; c++) { glCreateTextures(GL_TEXTURE_3D, 1, &texGi[c]); glTextureStorage3D(texGi[c], 1, GL_RGBA16F, giInfo.nx, giInfo.ny, giInfo.nz); glTextureSubImage3D(texGi[c], 0, 0, 0, 0, giInfo.nx, giInfo.ny, giInfo.nz, GL_RGBA, GL_FLOAT, giInfo.sh[c].data()); for (GLenum e : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTextureParameteri(texGi[c], e, GL_CLAMP_TO_EDGE); glTextureParameteri(texGi[c], GL_TEXTURE_MIN_FILTER, GL_LINEAR); giInfo.sh[c].clear(); }
@@ -151,6 +164,8 @@ void initWorld() {
 void bakeProbes() {
     resize(cubeT, CUBE, CUBE); RenderScene s; GLuint rd; glCreateFramebuffers(1, &rd); GLuint dst; glCreateFramebuffers(1, &dst);
     static const vec3 F[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}, U[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+    for (;;) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(PROBE_POS[0], F[5], U[5])), proj, proj, true); if (townDrawn(cubeT)) break; if (!lighter()) fatal("This PC's graphics card could not draw the town.\n\nUpdating the graphics driver may fix it. Details are in GoldenHour-log.txt, next to the game."); materials(); }
+    note("town check passed, textures " + std::to_string(layer));
     for (int p = 0; p < PROBES; p++) for (int f = 0; f < 6; f++) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(PROBE_POS[p], F[f], U[f])), proj, proj, true); glNamedFramebufferTextureLayer(dst, GL_COLOR_ATTACHMENT0, texCube, 0, p * 6 + f); glBlitNamedFramebuffer(cubeT.lit.fbo, dst, 0, 0, CUBE, CUBE, 0, 0, CUBE, CUBE, GL_COLOR_BUFFER_BIT, GL_NEAREST); }
     glGenerateTextureMipmap(texCube); havePrev = false;
 }
@@ -161,6 +176,7 @@ void frame(const RenderScene& s, int W, int H, unsigned out) {
     glQueryCounter(q[0][qi], GL_TIMESTAMP); stats.tris = 0; frameNo++;
     int w = std::max(64, int(W * quality.scale)), h = std::max(64, int(H * quality.scale)); bool reset = s.cut || mainT.w != w || mainT.h != h; resize(mainT, w, h); Targets& t = mainT; if (reset) havePrev = false;
     float asp = float(w) / h; mark(nullptr); scene(t, s, rigidInverse(s.cam), perspective(s.fov, asp, .05f), perspective(s.vmFov, asp, .02f), false);
+    if ((frameNo == 5 || frameNo == 90) && !townDrawn(t) && lighter()) materials(); // again once the full-size screen buffers have taken their share of memory
     int prev = t.cur; t.cur ^= 1; glBindTextureUnit(0, t.lit.id); glBindTextureUnit(1, t.hist[prev].id); glBindTextureUnit(2, t.depth.id); pTaa.use(); pTaa.i("uReset", reset); full(t.hist[t.cur].fbo, w, h); mark("taa");
     glBindTextureUnit(0, t.hist[t.cur].id); glBindTextureUnit(1, t.depth.id); pBlur.use(); full(t.blur.fbo, w, h);
     pDown.use(); for (int k = 0; k < 6; k++) { glBindTextureUnit(0, k ? t.bloom[k - 1].id : t.blur.id); pDown.i("uFirst", k == 0); full(t.bloom[k].fbo, t.bloom[k].w, t.bloom[k].h); }

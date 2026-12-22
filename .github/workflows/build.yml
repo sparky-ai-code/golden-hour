@@ -30,7 +30,7 @@ jobs:
       - name: Check it needs only Windows DLLs
         run: |
           objdump -p GoldenHour.exe | grep "DLL Name" | tee dlls.txt
-          ! grep -viE "DLL Name: (gdi32|kernel32|opengl32|user32|winmm|ws2_32|api-ms-win-crt-.*)\.dll" dlls.txt
+          ! grep -viE "DLL Name: (gdi32|kernel32|ole32|oleaut32|opengl32|shell32|user32|winmm|ws2_32|api-ms-win-crt-.*)\.dll" dlls.txt
       - name: Package
         run: |
           mkdir package
@@ -42,9 +42,50 @@ jobs:
           path: package/
           if-no-files-found: error
 
+  network:
+    # A container has its own network stack, so its packets cross Windows Firewall like a second PC's do.
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: GoldenHour-windows-x64
+          path: game
+      - name: A blocked PC is noticed, and allowing it makes the room visible
+        shell: pwsh
+        run: ./tests/firewall.ps1 game/GoldenHour.exe
+
+  graphics:
+    # Mesa's software driver shares no code with the drivers the game was written on.
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-mesa mingw-w64-ucrt-x86_64-python-pillow
+      - uses: actions/download-artifact@v8
+        with:
+          name: GoldenHour-windows-x64
+          path: game
+      - name: The town draws, and still does after a card runs out of memory
+        run: ./tests/graphics.sh game/GoldenHour.exe
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: graphics-test
+          path: shots/
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, network, graphics]
     runs-on: ubuntu-latest
     permissions:
       contents: write

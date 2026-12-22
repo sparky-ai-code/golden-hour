@@ -1,6 +1,7 @@
 // Multiplayer screens: finding a room, the invitation code, the lobby, and everything drawn over a match.
 #include "hudkit.h"
 #include "mp.h"
+#include "firewall.h"
 namespace mp {
 namespace {
 Col tint(int id, float a = 1) { vec3 c = colorOf(id); return {c.x, c.y, c.z, a}; }
@@ -14,14 +15,25 @@ bool field(Ui& u, const Input& in, float x, float y, float w, std::wstring& s, s
 void codeBoxes(Ui& u, const std::wstring& s, float x, float y, float size, bool cursor) { for (int k = 0; k < 5; k++) { float bx = x + float(k) * size * 1.12f; bool here = cursor && int(s.size()) == k; u.rect(bx, y - size * .62f, size, size * 1.24f, {1, .95f, .85f, here ? .17f : .09f}); u.rect(bx, y + size * .62f - 2, size, 2, here ? GOLD : DIM.fade(.45f)); if (k < int(s.size())) u.text(std::wstring(1, s[size_t(k)]), bx + size / 2, y, size * .78f, F_BOLD, WHITE, .5f); } }
 net::Room chosen; std::wstring typedCode; bool nameFocus = false, chatFocus = false;
 
+bool openAnyway = false; float lookedFor = 0;
+// Windows drops everything other PCs send us until the player allows the game, and its own prompt hides behind a full-screen window. Ask here instead.
+bool gate(Ui& u, const Input& in) {
+    using firewall::State; static bool begun = false; if (net::loopbackOnly || openAnyway) return false; if (!begun) { begun = true; firewall::check(); } State s = firewall::state(); if (s == State::Open) return false; const float x = 95, H = u.h / u.s; title(u, L"ONE THING FIRST", x, 110, 44, 9, 1, 0);
+    if (s == State::Checking) { u.text(L"Checking this PC...", x + 2, 168, 14, F_REG, DIM); } else {
+        float y = 168; for (auto& row : wrap(u, L"Windows Firewall is blocking Golden Hour on this PC. Until you allow it, you cannot see rooms and friends cannot see yours. Everyone who plays needs to do this once.", 14.5f, F_REG, 560)) { u.text(row, x + 2, y, 14.5f, F_REG, WHITE); y += 23; }
+        if (firewall::asking()) u.text(L"Waiting for Windows. Choose Yes when it asks.", x + 2, 280, 13, F_SEMI, GOLD); else { if (firewall::declined()) u.text(L"Still blocked. Try again and choose Yes, or ask whoever manages this PC.", x + 2, 256, 12.5f, F_SEMI, HOT); u.rect(x, 279, 420, 26, {1, .74f, .36f, .16f}); u.rect(x - 1, 279, 2, 26, GOLD); if (item(u, in, 109, 292, 420, L"Allow it", L"Windows will ask you to confirm", 57)) firewall::ask(); if (item(u, in, 109, 326, 420, L"Continue without", L"Rooms will probably not show up", 58)) openAnyway = true; }
+        u.text(L"This only lets in PCs on your own network, and only for this game.", x + 2, 376, 11.5f, F_REG, DIM.fade(.75f)); }
+    if (!firewall::asking() && (item(u, in, 109, H - 62, 200, L"Back", L"", 9) || in.escape)) { begun = false; game.page = PG_MAIN; } return true;
+}
 void lan(Ui& u, const Input& in) {
+    if (gate(u, in)) return; if (net::role() == net::Role::Off) lookedFor = 0; lookedFor = net::rooms().empty() ? lookedFor + 1 / 60.f : 0;
     if (net::role() == net::Role::Off && !net::browse()) notice = L"This PC has no network to look on."; const float x = 95, H = u.h / u.s; title(u, L"ON YOUR NETWORK", x, 92, 44, 9, 1, 0); u.text(L"Same Wi-Fi, same cable or a phone hotspot. No internet and no addresses.", x + 2, 130, 12.5f, F_REG, DIM);
     u.text(L"YOUR NAME", x + 2, 162, 10.2f, F_SEMI, GOLD, 0, 1.4f); if (field(u, in, x, 186, 230, game.set.name, 16, nameFocus) || (in.click && !nameFocus)) { if (game.set.name.empty()) game.set.name = L"Player"; game.set.save(); }
     if (item(u, in, 109, 232, 330, L"Open a room", L"You get a code to give to friends", 60)) { if (game.set.name.empty()) game.set.name = L"Player"; if (openRoom()) game.page = PG_LOBBY; }
-    u.text(L"ROOMS NEARBY", x + 2, 274, 10.2f, F_SEMI, GOLD, 0, 1.4f); const auto& R = net::rooms(); if (R.empty()) { int d = int(game.time * 2.5f) % 4; u.text(L"Looking" + std::wstring(size_t(d), L'.'), x + 2, 302, 13, F_REG, DIM); u.text(L"Rooms appear here by themselves as soon as someone opens one.", x + 2, 324, 11.5f, F_REG, DIM.fade(.75f)); }
+    u.text(L"ROOMS NEARBY", x + 2, 274, 10.2f, F_SEMI, GOLD, 0, 1.4f); const auto& R = net::rooms(); if (R.empty()) { int d = int(game.time * 2.5f) % 4; u.text(L"Looking" + std::wstring(size_t(d), L'.'), x + 2, 302, 13, F_REG, DIM); if (lookedFor < 7) u.text(L"Rooms appear here by themselves as soon as someone opens one.", x + 2, 324, 11.5f, F_REG, DIM.fade(.75f)); else { static const wchar_t* TIPS[] = {L"Nothing yet. If a friend has a room open, check these:", L"Their game is version 1.2.1 or newer, and they chose Allow it on this screen.", L"Both PCs use the same Wi-Fi. Guest Wi-Fi often keeps PCs apart.", L"Any VPN is off on both PCs."}; for (int k = 0; k < 4; k++) u.text(TIPS[k], x + 2, 326 + float(k) * 19, 11.5f, F_REG, k ? DIM : WHITE); } }
     float y = 302; for (size_t k = 0; k < R.size() && k < 7; k++, y += 32) { const auto& r = R[k]; std::wstring sub = std::wstring(r.mode < G_COUNT ? MODES[r.mode].name : L"") + L"   " + std::to_wstring(r.players) + L" of 10" + (r.phase ? L"   In progress" : L"") + (!r.compatible ? L"   Different version" : r.players >= net::MAX_PLAYERS ? L"   Full" : L""); if (item(u, in, 109, y, 520, r.name, sub, 61 + int(k)) && r.compatible) { chosen = r; typedCode.clear(); notice.clear(); game.page = PG_CODE; break; } }
     std::wstring ad = net::adapterHint(); u.text(ad.empty() ? L"This PC is not connected to a network." : L"This PC is on " + ad + L"  Friends need the same.", x + 2, H - 92, 11, F_REG, DIM.fade(.75f)); if (!notice.empty()) u.text(notice, x + 2, H - 112, 12.5f, F_SEMI, HOT);
-    if (item(u, in, 109, H - 62, 200, L"Back", L"", 9) || in.escape) { net::leave(); game.set.save(); game.page = PG_MAIN; }
+    if (item(u, in, 109, H - 62, 200, L"Back", L"", 9) || in.escape) { net::leave(); openAnyway = false; firewall::check(); game.set.save(); game.page = PG_MAIN; }
 }
 void code(Ui& u, const Input& in) {
     const float x = 95, H = u.h / u.s; title(u, upper(chosen.name), x, 120, 36, 6, 1, 0); u.text(L"Ask " + chosen.host + L" for the five-letter invitation code and type it here.", x + 2, 160, 13, F_REG, WHITE); bool busy = net::role() == net::Role::Joining; size_t before = typedCode.size(); std::wstring t = typedCode; Input q = in; bool enter = false; if (!busy) { for (auto& c : q.typed) c = wchar_t(towupper(c)); std::erase_if(q.typed, [](wchar_t c) { return c >= 32 && !iswalnum(c); }); enter = typeInto(t, q, 5); typedCode = t; if (typedCode.size() != before) notice.clear(); }

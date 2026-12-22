@@ -9,7 +9,7 @@
 #include <random>
 
 namespace net {
-Callbacks on; bool loopbackOnly = false; bool skipLoopback = false; float simulateLoss = 0;
+Callbacks on; bool loopbackOnly = false; bool skipLoopback = false; bool hearBroadcast = true; float simulateLoss = 0;
 namespace {
 constexpr uint32_t MAGIC = 0x314C4847; constexpr int PORT = 47010, PORTS = 5; constexpr size_t MTU = 1200, REL_BUDGET = 620; constexpr float TICK = 1 / 30.f, TIMEOUT = 8;
 enum Kind : uint8_t { DISCOVER = 1, ROOM, JOIN, WELCOME, REFUSE, DATA, BYE };
@@ -36,6 +36,11 @@ bool open(bool listen) {
     for (int k = 0; k < (listen ? PORTS : 1); k++) { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(loopbackOnly ? INADDR_LOOPBACK : INADDR_ANY); a.sin_port = htons(uint16_t(listen ? PORT + k : 0)); if (bind(sock, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) { refreshNets(); return true; } } closesocket(sock); sock = INVALID_SOCKET; return false;
 }
 void shout() { auto b = head(DISCOVER).u8(PROTOCOL).b; for (auto& n : nets) for (int k = 0; k < PORTS; k++) { bool lo = n.ip >> 24 == 127; if (lo && skipLoopback) continue; raw({lo ? n.ip : n.ip | ~n.mask, uint16_t(PORT + k)}, b); } if (!loopbackOnly) for (int k = 0; k < PORTS; k++) raw({0xFFFFFFFF, uint16_t(PORT + k)}, b); }
+// Some routers and hotspots swallow broadcasts between Wi-Fi devices, so also knock on each address of the local /24, a few at a time.
+void sweep(float dt) {
+    if (loopbackOnly) return; constexpr float RATE = 170, REST = 5; static float due = 0, rest = 0; static size_t net = 0; static uint32_t last = 0; if ((rest -= dt) > 0) return; auto b = head(DISCOVER).u8(PROTOCOL).b;
+    for (due = std::min(due + dt * RATE, 24.f); due >= 1; due--) { while (net < nets.size() && (nets[net].ip >> 24 == 127 || nets[net].ip >> 16 == 0xA9FE)) net++; if (net >= nets.size()) { net = 0; last = 0; rest = REST; due = 0; return; } uint32_t ip = (nets[net].ip & ~255u) | ++last; if (onLink(ip)) raw({ip, uint16_t(PORT)}, b); if (last >= 254) { net++; last = 0; } }
+}
 void flush(Peer& p) {
     Writer w = head(DATA); w.u32(p.token).u16(p.inNext).u16(p.outFirst).u16(int(clock_ * 1000) & 65535).u16(p.echo); size_t at = w.b.size(), used = 0; w.u8(0); int n = 0; for (auto& m : p.out) { if (n && used + m.size() > REL_BUDGET) break; if (n == 255) break; w.u16(int(m.size())).raw(m.data(), m.size()); used += m.size() + 2; n++; } w.b[at] = uint8_t(n); if (size_t(n) <= p.lastSentUpTo) tot.resent += size_t(n); p.lastSentUpTo = size_t(n);
     if (!p.state.empty() && w.b.size() + p.state.size() + 4 > MTU) { raw(p.at, w.u32(0).b); w = head(DATA); w.u32(p.token).u16(p.inNext).u16(p.outFirst).u16(int(clock_ * 1000) & 65535).u16(p.echo).u8(0); }
@@ -73,7 +78,7 @@ void poll(float dt) {
     clock_ += dt; if (sock == INVALID_SOCKET) return; if ((netsAge += dt) > 4) refreshNets(); static thread_local uint8_t buf[2048]; static std::uniform_real_distribution<float> u01(0, 1);
     for (int k = 0; k < 4000 && sock != INVALID_SOCKET; k++) { sockaddr_in a{}; int al = sizeof a; int n = recvfrom(sock, reinterpret_cast<char*>(buf), sizeof buf, 0, reinterpret_cast<sockaddr*>(&a), &al); if (n < 0) { if (WSAGetLastError() == WSAEMSGSIZE) continue; break; } Addr from{ntohl(a.sin_addr.s_addr), ntohs(a.sin_port)}; tot.received++; if (simulateLoss > 0 && u01(rng) < simulateLoss) { tot.dropped++; continue; } if (!onLink(from.ip)) { tot.dropped++; continue; } Reader r(buf, size_t(n)); if (r.u32() != MAGIC) continue; Kind kind = Kind(r.u8()); if (r.bad) continue; if (now == Role::Host) hostPacket(from, kind, r); else clientPacket(from, kind, r); }
     if (sock == INVALID_SOCKET) return;
-    if (now == Role::Browsing) { for (auto& f : found) f.age += dt; std::erase_if(found, [](auto& f) { return f.age > 3.5f; }); if ((ask -= dt) <= 0) { ask = .8f; shout(); } }
+    if (now == Role::Browsing) { for (auto& f : found) f.age += dt; std::erase_if(found, [](auto& f) { return f.age > 3.5f; }); if ((ask -= dt) <= 0) { ask = .8f; if (hearBroadcast) shout(); auto b = head(DISCOVER).u8(PROTOCOL).b; for (auto& f : found) raw(f.at, b); } sweep(dt); }
     if (now == Role::Joining) { trying += dt; if ((retry -= dt) <= 0) { retry = .3f; raw(target.at, head(JOIN).u8(PROTOCOL).u32(joinNonce).str(tryCode).str(tryName).b); } if (trying > 4) close(Refusal::NoAnswer); }
     std::vector<int> dead; for (auto& [id, p] : peers) { p.silent += dt; if (p.silent > TIMEOUT) dead.push_back(id); } for (int id : dead) { if (now == Role::Client) { close(Refusal::Closed); return; } drop(id, true); if (on.left) on.left(id); }
     if ((tick += dt) >= TICK) { tick = std::fmod(tick, TICK); for (auto& [id, p] : peers) flush(p); }
