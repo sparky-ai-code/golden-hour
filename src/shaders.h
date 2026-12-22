@@ -293,7 +293,7 @@ void main(){P p=parts[gl_InstanceID];vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2
  gl_Position=uVP*vec4(w,1);gl_Position.xy+=uJit.xy*gl_Position.w*0.;vDepth=gl_Position.w;})";
 static const char* PART_FS = R"(
 in vec2 q; flat in vec4 vCol; flat in vec4 vK; in vec3 vW; flat in vec3 vLit; in float vDepth; out vec4 o; layout(binding=0) uniform sampler2D tD; layout(binding=2) uniform sampler2D tNoise;
-void main(){float d=texelFetch(tD,ivec2(gl_FragCoord.xy),0).r;float zs=d>.5?.35:.05/max(d*2.,1e-6);int t=int(vK.x+.5);float r=length(q);float a=0.;vec3 c=vCol.rgb;float soft=sat((zs-vDepth)/(t==0?.6:.12))*sat((vDepth-.25)*1.6);float tm=uCam.w;
+void main(){float d=texelFetch(tD,ivec2(gl_FragCoord.xy),0).r;float zs=d>.5?.35:.05/max(d*2.,1e-6);int t=int(vK.x+.5);float r=length(q);float a=0.;vec3 c=vCol.rgb;float soft=sat((zs-vDepth)/(t==0?.6:.12))*sat((vDepth-.25)*1.6);if(soft*vCol.a<.002)discard;float tm=uCam.w;
  if(t==0){float n=texture(tNoise,q*.16+vK.z+vec2(0,-tm*.012)).x,n2=texture(tNoise,q*.37+vK.z*3.+vec2(tm*.01,0)).y;a=smoothstep(1.,.15,r+(n-.5)*.9+(n2-.5)*.5);float lit=.72+.55*sat(dot(vec3(q,.3),(uView*vec4(uSunDir.xyz,0)).xyz)*.5+n2*.7);c*=vLit*lit;} // smoke
  else if(t==1){vec2 p=q;p.y=p.y*.5+.5;float n=texture(tNoise,vec2(q.x*.22+vK.z,q.y*.13-tm*.42+vK.z)).x,n2=texture(tNoise,vec2(q.x*.5+vK.z,q.y*.24-tm*.75)).y;float w=(1.-p.y)*.75+.10;a=smoothstep(w,w*.2,abs(q.x+(n-.5)*.9*p.y))*smoothstep(1.,.45,p.y+(n2-.5)*.7)*smoothstep(0.,.08,p.y);c=mix(vec3(1.,.30,.06),vec3(1.,.74,.36),a)*vK.w*a;} // flame
  else if(t==2){a=smoothstep(1.,0.,abs(q.x))*smoothstep(1.,.6,abs(q.y));c*=vK.w;} // streak

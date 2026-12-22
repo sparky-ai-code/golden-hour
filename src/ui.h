@@ -14,5 +14,6 @@ struct Ui {
     float width(const std::wstring& t, float size, Face f, float track = 0);
     // align: 0 left, .5 centre, 1 right; y is the vertical middle of the capitals
     void text(const std::wstring& t, float x, float y, float size, Face f, Col c, float align = 0, float track = 0, bool shadow = true);
+    void warm(int w, int h); // prepares every letter the game uses at this window size, so none has to be made in the middle of a fight
     void flush();
 };

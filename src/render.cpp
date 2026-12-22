@@ -1,3 +1,4 @@
+#include "vis.h"
 #include "render.h"
 #include "gl.h"
 #include "shaders.h"
@@ -10,6 +11,7 @@ Quality quality;
 namespace render {
 vec3 sunDir = norm({-.80f, .47f, .42f});
 Stats stats; int failChecks = 0;
+bool still = false;
 namespace {
 const vec3 SUN(13.6f, 9.0f, 4.6f);
 constexpr int SHADOW = 4096, DYN = 1024, CUBE = 128, PROBES = 4;
@@ -19,7 +21,7 @@ int layer = 1024; // material texture size; halved on graphics cards that cannot
 int expoCur = 0; uint32_t frameNo = 0; mat4 sunVP, prevVP; bool havePrev = false;
 struct GpuMesh { GLuint vao; int count; bool chunked = false; };
 std::vector<GpuMesh> meshes;
-struct Chunk { vec3 lo, hi; int first, count; float range; bool sign; }; // range = distance beyond which the chunk's triangles are sub-pixel
+struct Chunk { vec3 lo, hi; int first, count; float range; bool sign, wall; int part; }; // range = distance beyond which the chunk's triangles are sub-pixel
 std::vector<Chunk> chunks; int worldMesh = -1, glassMesh = -1;
 const vec3 PROBE_POS[PROBES] = {{0, 2.2f, -6}, {.5f, 2.2f, -31}, {-11, 1.7f, -49}, {2, 2.6f, -73}};
 
@@ -50,21 +52,22 @@ GLuint vertexArray(const Mesh& m) {
     glVertexArrayAttribFormat(a, 0, 3, GL_FLOAT, 0, 0); glVertexArrayAttribFormat(a, 1, 4, GL_INT_2_10_10_10_REV, 1, 12); glVertexArrayAttribFormat(a, 2, 2, GL_FLOAT, 0, 16); glVertexArrayAttribFormat(a, 3, 4, GL_UNSIGNED_BYTE, 1, 24); glVertexArrayAttribFormat(a, 4, 4, GL_UNSIGNED_BYTE, 0, 28); return a;
 }
 void uploadBones(const std::vector<mat4>& b) { glNamedBufferData(boneBuf, GLsizeiptr(b.size() * sizeof(mat4)), b.data(), GL_STREAM_DRAW); glTextureBuffer(texBones, GL_RGBA32F, boneBuf); glBindTextureUnit(13, texBones); }
-// Group world triangles into 12 m cells so off-screen parts of town are skipped.
+// Group world triangles into small squares so off-screen parts of town are skipped.
 void uploadWorld() {
-    const Mesh& m = world.mesh; std::map<std::array<int, 3>, std::vector<uint32_t>> cells; static const float RANGE[4] = {1e9f, 62, 26, 1e9f};
-    for (size_t t = 0; t < m.i.size(); t += 3) { vec3 c = (m.v[m.i[t]].p + m.v[m.i[t + 1]].p + m.v[m.i[t + 2]].p) / 3; float s = len(flat(c - vec3(0, 0, -50))) > 90 ? 48.f : 12.f; const Vertex &p = m.v[m.i[t]], &q = m.v[m.i[t + 1]], &r = m.v[m.i[t + 2]]; float edge = std::max(len(p.p - q.p), std::max(len(q.p - r.p), len(r.p - p.p))); int lod = p.mat == M_SIGN ? 3 : s > 20 || edge > .30f || p.mat == M_EMISSIVE ? 0 : edge > .085f || p.mat == M_LEAF || p.mat == M_CARPAINT ? 1 : 2; auto& v = cells[{lod, int(std::floor(c.x / s)) + (s > 20 ? 1000 : 0), int(std::floor(c.z / s))}]; v.insert(v.end(), {m.i[t], m.i[t + 1], m.i[t + 2]}); }
+    const Mesh& m = world.mesh; std::map<std::array<int, 2>, std::vector<uint32_t>> cells; static const float RANGE[4] = {1e9f, 62, 26, 1e9f};
+    for (size_t t = 0; t < m.i.size(); t += 3) { vec3 c = (m.v[m.i[t]].p + m.v[m.i[t + 1]].p + m.v[m.i[t + 2]].p) / 3; int col = vis::column(c); bool far_ = col < 0 || col >= vis::NEAR_SIDE * vis::NEAR_SIDE; const Vertex &p = m.v[m.i[t]], &q = m.v[m.i[t + 1]], &r = m.v[m.i[t + 2]]; float edge = std::max(len(p.p - q.p), std::max(len(q.p - r.p), len(r.p - p.p))); int lod = p.mat == M_SIGN ? 3 : far_ || edge > vis::SMALL || p.mat == M_EMISSIVE ? 0 : edge > .085f || p.mat == M_LEAF || p.mat == M_CARPAINT ? 1 : 2; auto& v = cells[{lod, col}]; v.insert(v.end(), {m.i[t], m.i[t + 1], m.i[t + 2]}); }
     Mesh out; out.v = m.v; chunks.clear();
-    for (auto& [k, v] : cells) { Chunk c{vec3(1e9f), vec3(-1e9f), int(out.i.size()), int(v.size()), RANGE[k[0]], k[0] == 3}; for (uint32_t i : v) { c.lo = vmin(c.lo, m.v[i].p); c.hi = vmax(c.hi, m.v[i].p); } chunks.push_back(c); out.i.insert(out.i.end(), v.begin(), v.end()); }
+    for (auto& [k, v] : cells) { Chunk c{vec3(1e9f), vec3(-1e9f), int(out.i.size()), int(v.size()), RANGE[k[0]], k[0] == 3, k[0] == 0, vis::part(k[1], k[0])}; for (uint32_t i : v) { c.lo = vmin(c.lo, m.v[i].p); c.hi = vmax(c.hi, m.v[i].p); } chunks.push_back(c); out.i.insert(out.i.end(), v.begin(), v.end()); }
     worldMesh = int(meshes.size()); meshes.push_back({vertexArray(out), int(out.i.size()), true}); glassMesh = upload(world.glass);
     fprintf(stderr, "world: %zu triangles, %zu chunks, %zu solids\n", out.i.size() / 3, chunks.size(), world.solids.size());
 }
 float drawReach = 1; // small details are dropped nearer when the picture is too coarse to show them
+const vis::Seen* seen = nullptr; // what the walls leave visible from here
 vec3 drawEye; // chunks draw near to far so early depth rejects hidden walls
 void drawWorld(const mat4* vp, int signs = -1) { // signs: -1 everything, 0 opaque only, 1 alpha-tested only
     const float reach = vp ? drawReach : 1; std::vector<GLsizei> n; std::vector<const void*> off; if (vp) { vec3 eye = drawEye; std::sort(chunks.begin(), chunks.end(), [&](const Chunk& a, const Chunk& b) { auto d = [&](const Chunk& c) { return len(vmax(vmax(c.lo - eye, eye - c.hi), vec3(0))); }; return d(a) < d(b); }); } vec3 row[4]; float w[4]; if (vp) for (int r = 0; r < 4; r++) { row[r] = {vp->m[r], vp->m[4 + r], vp->m[8 + r]}; w[r] = vp->m[12 + r]; }
     for (auto& c : chunks) {
-        if (signs >= 0 && c.sign != (signs == 1)) continue;
+        if (signs >= 0 && c.sign != (signs == 1)) continue; if (vp && seen && c.part >= 0 && !seen->town[size_t(c.part)]) continue;
         if (vp) { if (len(vmax(vmax(c.lo - drawEye, drawEye - c.hi), vec3(0))) > c.range * reach) continue; bool out = false; for (int p = 0; p < 4 && !out; p++) { float s = p & 1 ? -1.f : 1.f; vec3 pn = row[3] + row[p >> 1] * s; float d = w[3] + w[p >> 1] * s; vec3 q(pn.x > 0 ? c.hi.x : c.lo.x, pn.y > 0 ? c.hi.y : c.lo.y, pn.z > 0 ? c.hi.z : c.lo.z); out = dot(pn, q) + d < 0; } if (out) continue; stats.tris += c.count / 3; }
         if (!n.empty() && (const char*)off.back() + n.back() * 4 == (const char*)(intptr_t)(c.first * 4)) n.back() += c.count; else { n.push_back(c.count); off.push_back((const void*)(intptr_t)(size_t(c.first) * 4)); }
     }
@@ -72,6 +75,12 @@ void drawWorld(const mat4* vp, int signs = -1) { // signs: -1 everything, 0 opaq
 }
 bool outside(const mat4& vp, vec3 lo, vec3 hi) { for (int p = 0; p < 4; p++) { float s = p & 1 ? -1.f : 1.f; int r = p >> 1; vec3 pn = vec3(vp.m[3], vp.m[7], vp.m[11]) + vec3(vp.m[r], vp.m[4 + r], vp.m[8 + r]) * s; float d = vp.m[15] + vp.m[12 + r] * s; vec3 q(pn.x > 0 ? hi.x : lo.x, pn.y > 0 ? hi.y : lo.y, pn.z > 0 ? hi.z : lo.z); if (dot(pn, q) + d < 0) return true; } return false; }
 void drawList(const Prog& p, const std::vector<Draw>& list) { for (auto& d : list) { if (d.count < 1) continue; p.i("uBase", d.bone); p.i("uStride", d.stride); glBindVertexArray(meshes[d.mesh].vao); glDrawElementsInstanced(GL_TRIANGLES, meshes[d.mesh].count, GL_UNSIGNED_INT, nullptr, d.count); } }
+// Leaves out what is off screen or, for the picture itself, hidden behind walls.
+std::vector<Draw> inSight(const std::vector<Draw>& list, const std::vector<mat4>& bones, const mat4& vp, const vis::Seen* s) {
+    std::vector<Draw> o; auto see = [&](vec3 c, float r) { return !outside(vp, c - vec3(r), c + vec3(r)) && vis::actor(s, c, r); };
+    for (auto& d : list) { if (d.r <= 0 || d.count < 1) o.push_back(d); else if (!d.stride) { if (see(d.c, d.r)) o.push_back(d); } else for (int k = 0, run = 0; k < d.count; k++) { bool ok = see(bones[size_t(d.bone + k)].col(3), d.r); if (ok && run) o.back().count++; else if (ok) { Draw n = d; n.bone += k; n.count = 1; o.push_back(n); } run = ok; } }
+    return o;
+}
 GLuint shadowTex(int n) { GLuint t; glCreateTextures(GL_TEXTURE_2D, 1, &t); glTextureStorage2D(t, 1, GL_DEPTH_COMPONENT32F, n, n); glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR); glTextureParameteri(t, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE); glTextureParameteri(t, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL); return t; }
 mat4 sunView(vec3 c) { return rigidInverse(lookAlong(c + sunDir * 110, -sunDir)); }
 void put(float* d, vec3 v, float w) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = w; }
@@ -84,13 +93,13 @@ void mark(const char* name) { // with profiling on, attributes GPU time since th
 
 void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 projVm, bool capture) {
     int w = t.w, h = t.h; FrameUbo u; vec2 jit{0, 0};
-    if (!capture) { auto hal = [](int i, int b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r; }; int k = int(frameNo % 8) + 1; jit = {(hal(k, 2) - .5f) * 2 / w, (hal(k, 3) - .5f) * 2 / h}; }
+    if (!capture && !still) { auto hal = [](int i, int b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r; }; int k = int(frameNo % 8) + 1; jit = {(hal(k, 2) - .5f) * 2 / w, (hal(k, 3) - .5f) * 2 / h}; }
     mat4 clean = proj * view; for (mat4* p : {&proj, &projVm}) { p->m[8] -= jit.x; p->m[9] -= jit.y; }
     mat4 jm = T(jit.x, jit.y, 0); // re-applies this frame's jitter to last frame's clean matrix
     mat4 pv = havePrev && !capture ? prevVP : clean; { mat4 j; j.m[0] = 1; for (int c = 0; c < 4; c++) { pv.m[c * 4] += jm.m[12] * pv.m[c * 4 + 3]; pv.m[c * 4 + 1] += jm.m[13] * pv.m[c * 4 + 3]; } }
-    u.VP = proj * view; u.invVP = inverse(u.VP); u.prevVP = pv; u.vmVP = projVm * view; u.invVmVP = inverse(u.vmVP); u.sunVP = sunVP; u.view = view; vec3 eye = drawEye = rigidInverse(view).col(3); drawReach = capture ? 1 : clampf(float(h) / 640, .4f, 1) * (quality.light ? .75f : 1);
+    u.VP = proj * view; u.invVP = inverse(u.VP); u.prevVP = pv; u.vmVP = projVm * view; u.invVmVP = inverse(u.vmVP); u.sunVP = sunVP; u.view = view; vec3 eye = drawEye = rigidInverse(view).col(3); seen = capture ? nullptr : vis::from(eye); drawReach = capture ? 1 : clampf(float(h) / 640, .4f, 1) * (quality.light ? .75f : 1);
     vec3 dc = eye + rigidInverse(view).dir({0, 0, -1}) * 12; mat4 dv = sunView(dc); { float tx = 44.f / DYN; dv.m[12] = std::floor(dv.m[12] / tx) * tx; dv.m[13] = std::floor(dv.m[13] / tx) * tx; } u.dynVP = ortho(44, 44, 40, 180) * dv;
-    put(u.cam, eye, s.time); put(u.sun, sunDir, float(frameNo & 1023)); put(u.sunCol, SUN, 1); u.res[0] = float(w); u.res[1] = float(h); u.res[2] = 1.f / w; u.res[3] = 1.f / h; put(u.jit, {jit.x, jit.y, 0}, 0); put(u.giLo, giInfo.lo, 0); put(u.giSize, giInfo.size, 0);
+    put(u.cam, eye, s.time); put(u.sun, sunDir, float(still ? 0 : frameNo & 1023)); put(u.sunCol, SUN, 1); u.res[0] = float(w); u.res[1] = float(h); u.res[2] = 1.f / w; u.res[3] = 1.f / h; put(u.jit, {jit.x, jit.y, 0}, 0); put(u.giLo, giInfo.lo, 0); put(u.giSize, giInfo.size, 0);
     std::vector<PointLight> L = s.lights; { std::vector<PointLight> st; for (auto& l : world.lamps) { float fl = l.fire ? 1 + .25f * std::sin(s.time * 13 + l.p.x) + .2f * std::sin(s.time * 29) : 1; st.push_back({l.p, l.r, l.col * fl}); } std::sort(st.begin(), st.end(), [&](auto& a, auto& b) { return len(a.p - eye) - a.r < len(b.p - eye) - b.r; }); std::erase_if(st, [&](auto& l) { return outside(clean, l.p - vec3(l.r), l.p + vec3(l.r)); }); for (auto& l : st) if (L.size() < 24) L.push_back(l); }
     int nl = int(std::min<size_t>(24, L.size())); for (int k = 0; k < nl; k++) { put(u.lp[k], L[k].p, L[k].r); put(u.lc[k], L[k].c, 0); } for (int k = 0; k < PROBES; k++) put(u.probe[k], PROBE_POS[k], 0);
     u.misc[0] = float(nl); u.misc[1] = quality.blur; u.misc[2] = quality.light && !capture; u.misc[3] = 0; glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
@@ -98,12 +107,12 @@ void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 p
 
     glEnable(GL_DEPTH_TEST); glDepthMask(1); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
     if (!capture) { // moving things cast onto the static sun map through a small camera-centred map
-        float one = 1; glClearNamedFramebufferfv(fboDyn, GL_DEPTH, 0, &one); glBindFramebuffer(GL_FRAMEBUFFER, fboDyn); glViewport(0, 0, DYN, DYN); glDepthFunc(GL_LESS); pDepthSolid.use(); pDepthSolid.m("uMVP", u.dynVP.m); drawList(pDepthSolid, s.world);
+        float one = 1; glClearNamedFramebufferfv(fboDyn, GL_DEPTH, 0, &one); glBindFramebuffer(GL_FRAMEBUFFER, fboDyn); glViewport(0, 0, DYN, DYN); glDepthFunc(GL_LESS); pDepthSolid.use(); pDepthSolid.m("uMVP", u.dynVP.m); drawList(pDepthSolid, inSight(s.world, s.bones, u.dynVP, nullptr));
     }
     mark("dynamic shadows"); float zero = 0, zc[4] = {0, 0, 0, 0}; glClearNamedFramebufferfv(t.gbuf, GL_DEPTH, 0, &zero); glClearNamedFramebufferfv(t.gbuf, GL_COLOR, 0, zc); glClearNamedFramebufferfv(t.gbuf, GL_COLOR, 1, zc);
     glBindFramebuffer(GL_FRAMEBUFFER, t.gbuf); glViewport(0, 0, w, h); glDepthFunc(GL_GREATER); bindMaterials();
     if (!s.view.empty() && !capture) { glDepthRange(.5, 1); pGeoSign.use(); pGeoSign.m("uMVP", u.vmVP.m); drawList(pGeoSign, s.view); }
-    glDepthRange(0, .5); pGeo.use(); pGeo.m("uMVP", u.VP.m); if (!capture) drawList(pGeo, s.world); mark("g-buffer actors"); pGeo.i("uBase", 0); pGeo.i("uStride", 0); drawWorld(&u.VP, 0); pGeoSign.use(); pGeoSign.m("uMVP", u.VP.m); pGeoSign.i("uBase", 0); pGeoSign.i("uStride", 0); drawWorld(&u.VP, 1); mark("g-buffer town");
+    glDepthRange(0, .5); pGeo.use(); pGeo.m("uMVP", u.VP.m); if (!capture) drawList(pGeo, inSight(s.world, s.bones, clean, seen)); mark("g-buffer actors"); pGeo.i("uBase", 0); pGeo.i("uStride", 0); drawWorld(&u.VP, 0); pGeoSign.use(); pGeoSign.m("uMVP", u.VP.m); pGeoSign.i("uBase", 0); pGeoSign.i("uStride", 0); drawWorld(&u.VP, 1); mark("g-buffer town");
     if (!s.decals.empty() && !capture) {
         glDepthMask(0); glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE); glNamedBufferData(partBuf, GLsizeiptr(s.decals.size() * sizeof(DecalGpu)), s.decals.data(), GL_STREAM_DRAW); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, partBuf);
         pDecal.use(); glBindVertexArray(emptyVao); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(s.decals.size())); glDisable(GL_BLEND); glDepthMask(1);
@@ -171,6 +180,19 @@ void bakeProbes() {
     for (int p = 0; p < PROBES; p++) for (int f = 0; f < 6; f++) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(PROBE_POS[p], F[f], U[f])), proj, proj, true); glNamedFramebufferTextureLayer(dst, GL_COLOR_ATTACHMENT0, texCube, 0, p * 6 + f); glBlitNamedFramebuffer(cubeT.lit.fbo, dst, 0, 0, CUBE, CUBE, 0, 0, CUBE, CUBE, GL_COLOR_BUFFER_BIT, GL_NEAREST); }
     glGenerateTextureMipmap(texCube); havePrev = false;
 }
+void lookAround(const std::vector<vec3>& eyes, int boxes, int boxCount, std::vector<uint32_t>& hit) {
+    constexpr int N = 640; static Prog wall, mark_; static GLuint fbo, buf; static std::vector<Chunk> own; if (!buf) { own = chunks; wall = prog("wall", GEO_VS, "in vec4 vC;void main(){if(vC.a>0.)discard;}"); mark_ = prog("mark", GEO_VS, "layout(early_fragment_tests) in;layout(std430,binding=3) buffer S{uint seen[];};uniform int uMark;void main(){seen[uMark]=1u;}"); Tex d = target(N, N, GL_DEPTH_COMPONENT32F, false); glCreateFramebuffers(1, &fbo); glNamedFramebufferTexture(fbo, GL_DEPTH_ATTACHMENT, d.id, 0); GLenum none = GL_NONE; glNamedFramebufferDrawBuffers(fbo, 1, &none); glCreateBuffers(1, &buf); }
+    hit.assign(size_t(vis::PARTS + boxCount), 0); glNamedBufferData(buf, GLsizeiptr(hit.size() * 4), hit.data(), GL_DYNAMIC_COPY); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, buf); uploadBones({mat4()}); glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, N, N); glEnable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glPolygonOffset(4, 64);
+    static const vec3 F[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}, U[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+    for (vec3 eye : eyes) for (int f = 0; f < 6; f++) {
+        mat4 vp = perspective(PI / 2, 1, .05f) * rigidInverse(lookAlong(eye, F[f], U[f])); float zero = 0; glDepthMask(1); glClearNamedFramebufferfv(fbo, GL_DEPTH, 0, &zero); auto draw = [&](const Chunk& c) { glDrawElements(GL_TRIANGLES, c.count, GL_UNSIGNED_INT, (const void*)(intptr_t)(size_t(c.first) * 4)); };
+        glDepthFunc(GL_GEQUAL); wall.use(); wall.m("uMVP", vp.m); wall.i("uBase", 0); wall.i("uStride", 0); glBindVertexArray(meshes[size_t(worldMesh)].vao); for (auto& c : own) if (c.wall && !outside(vp, c.lo, c.hi)) draw(c); // only the big surfaces hide things: details are left out far away
+        glDepthMask(0); glEnable(GL_POLYGON_OFFSET_FILL); mark_.use(); mark_.m("uMVP", vp.m); mark_.i("uBase", 0); mark_.i("uStride", 0); GLint at = mark_.loc("uMark"); for (auto& c : own) if (c.part >= 0 && !outside(vp, c.lo, c.hi) && len(vmax(vmax(c.lo - eye, eye - c.hi), vec3(0))) < c.range) { glUniform1i(at, c.part); draw(c); }
+        glBindVertexArray(meshes[size_t(boxes)].vao); for (int k = 0; k < boxCount; k++) { glUniform1i(at, vis::PARTS + k); glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, (const void*)(intptr_t)(k * 144)); } glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+    glMemoryBarrier(0x200); /* GL_BUFFER_UPDATE_BARRIER_BIT */ glGetNamedBufferSubData(buf, 0, GLsizeiptr(hit.size() * 4), hit.data()); glPolygonOffset(0, 0); glDepthMask(1);
+}
+void readDepth(std::vector<float>& d) { d.resize(size_t(mainT.w) * size_t(mainT.h)); glBindFramebuffer(GL_FRAMEBUFFER, mainT.gbuf); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(0, 0, mainT.w, mainT.h, GL_DEPTH_COMPONENT, GL_FLOAT, d.data()); }
 int upload(const Mesh& m) { meshes.push_back({vertexArray(m), int(m.i.size())}); return int(meshes.size()) - 1; }
 
 void frame(const RenderScene& s, int W, int H, unsigned out) {
@@ -188,6 +210,6 @@ void frame(const RenderScene& s, int W, int H, unsigned out) {
     glQueryCounter(q[1][qi], GL_TIMESTAMP); qi = (qi + 1) % 4; mark("post");
 }
 void beginUi(int w, int h, bool clear, unsigned out) { glBindFramebuffer(GL_FRAMEBUFFER, out); glViewport(0, 0, w, h); glDisable(GL_DEPTH_TEST); if (clear) { glClearColor(.022f, .020f, .016f, 1); glClear(GL_COLOR_BUFFER_BIT); } }
-void uiTexture(int w, int h, const uint8_t* a) { static int tw = 0, th = 0; if (!uiTex || tw != w || th != h) { if (uiTex) glDeleteTextures(1, &uiTex); glCreateTextures(GL_TEXTURE_2D, 1, &uiTex); glTextureStorage2D(uiTex, 1, GL_R8, w, h); glTextureParameteri(uiTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR); tw = w; th = h; } glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glTextureSubImage2D(uiTex, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, a); }
+void uiTexture(int w, int h, const uint8_t* a, int y0, int y1) { static int tw = 0, th = 0; if (!uiTex || tw != w || th != h) { if (uiTex) glDeleteTextures(1, &uiTex); glCreateTextures(GL_TEXTURE_2D, 1, &uiTex); glTextureStorage2D(uiTex, 1, GL_R8, w, h); glTextureParameteri(uiTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR); tw = w; th = h; y0 = 0; y1 = h; } glPixelStorei(GL_UNPACK_ALIGNMENT, 1); if (y1 > y0) glTextureSubImage2D(uiTex, 0, 0, y0, w, y1 - y0, GL_RED, GL_UNSIGNED_BYTE, a + size_t(y0) * size_t(w)); }
 void drawUi(const std::vector<UiVert>& v, int w, int h) { if (v.empty()) return; glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glNamedBufferData(uiBuf, GLsizeiptr(v.size() * sizeof(UiVert)), v.data(), GL_STREAM_DRAW); pUi.use(); pUi.f2("uS", float(w), float(h)); glBindTextureUnit(0, uiTex); glBindVertexArray(uiVao); glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size())); glDisable(GL_BLEND); }
 }

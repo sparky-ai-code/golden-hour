@@ -10,3 +10,5 @@ for c in "full 0" "lowmem 2" "light 0 --light"; do set -- $c
   echo "--- $1"; timeout 400 run/g.exe --shot "shots/$1.ppm" --w 960 --h 448 --fail-checks "$2" $3; cp run/GoldenHour-log.txt "shots/$1.txt"; grep -q llvmpipe "shots/$1.txt"; grep "town check passed" "shots/$1.txt"
 done
 python "$here/town.py" shots/full.ppm shots/lowmem.ppm shots/light.ppm
+echo "--- skipping hidden parts of town must not change the picture"
+timeout 400 run/g.exe --sightcheck 12 --w 480 --h 270 --scale 1 --allow 60; ! grep "sight map" run/GoldenHour-log.txt
