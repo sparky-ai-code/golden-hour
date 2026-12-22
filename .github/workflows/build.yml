@@ -30,7 +30,7 @@ jobs:
       - name: Check it needs only Windows DLLs
         run: |
           objdump -p GoldenHour.exe | grep "DLL Name" | tee dlls.txt
-          ! grep -viE "DLL Name: (gdi32|kernel32|opengl32|user32|winmm|dwmapi|api-ms-win-crt-.*)\.dll" dlls.txt
+          ! grep -viE "DLL Name: (gdi32|kernel32|opengl32|user32|winmm|ws2_32|api-ms-win-crt-.*)\.dll" dlls.txt
       - name: Package
         run: |
           mkdir package
