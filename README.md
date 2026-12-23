@@ -20,25 +20,27 @@ Download `GoldenHour.exe` from the latest release and run it. It is a single fil
 
 Every key and mouse button can be changed under Controls, in the main menu or the pause menu. Difficulty is Easy, Normal or Hard.
 
-## Play on your network
+## Multiplayer
 
 Up to ten people on the same Wi-Fi, cable or hotspot can play together. No internet, addresses or accounts are involved.
 
-1. One person picks **Play on your network**, then **Open a room**, and gets a five-letter invitation code.
+1. One person picks **Multiplayer**, then **Create a room**, and gets a five-letter invitation code.
 2. Everyone else sees the room appear in their list, picks it and types the code.
-3. The host picks a mode and starts. People can join or leave at any time.
+3. The host picks a mode and a map, and starts. People can join or leave at any time.
 
 | Mode | |
 | --- | --- |
-| Operation | Co-op. Start all over town and clear a string of missions, then the lion |
-| Last stand | Co-op. Endless waves, with revives |
-| Crossfire | Everyone for themselves in a town full of machines |
-| Free for all, Team battle | First to twenty, or first team to forty |
-| Hold the square | Teams fight over a ring that keeps moving |
-| Capture the flag | First team to three |
-| Arsenal | Every takedown hands you the next weapon |
+| Team Missions | Together. Clear a string of missions, then the lion |
+| Survival | Together. Endless waves, with revives |
+| Players and Machines | Everyone for themselves on a map full of guards |
+| Free for All, Team Deathmatch | First player to 20 kills, or first team to 40 |
+| King of the Hill | Teams fight over a ring that keeps moving |
+| Capture the Flag | First team to three |
+| Gun Game | Every kill gives you the next weapon |
 
-Windows Firewall blocks the game until you allow it, on every PC that plays. The game checks this when you open **Play on your network** and offers **Allow it**, which adds one rule for this exe and for PCs on your local network only. If a room still does not show up, check that both PCs use the same Wi-Fi, because guest networks often keep PCs apart, and turn off any VPN.
+Maps: **Old Town**, **Harbour** and **Fortress**. The story plays in Old Town; Survival and every multiplayer mode work on all three.
+
+Windows Firewall blocks the game until you allow it, on every PC that plays. The game checks this when you open **Multiplayer** and offers **Allow it**, which adds one rule for this exe and for PCs on your local network only. If a room still does not show up, check that both PCs use the same Wi-Fi, because guest networks often keep PCs apart, and turn off any VPN.
 
 ## Build
 

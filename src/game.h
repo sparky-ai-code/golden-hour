@@ -52,7 +52,7 @@ struct Toast { std::wstring s; float t; bool gold; };
 struct Subtitle { int line = -1; float t = 0, len = 0; };
 
 enum Mode { M_MENU, M_INTRO, M_PLAY, M_DEAD, M_WIN };
-enum Page { PG_MAIN, PG_SETTINGS, PG_CONTROLS, PG_PAUSE, PG_LAN, PG_CODE, PG_LOBBY };
+enum Page { PG_MAIN, PG_SETTINGS, PG_CONTROLS, PG_PAUSE, PG_MAPS, PG_LAN, PG_CODE, PG_LOBBY };
 struct Objective { std::wstring title, sub, label; vec3 mark; bool marker = false; float shown = 0; };
 
 struct Game {
@@ -62,12 +62,13 @@ struct Game {
     int tut = 0; float tutT = 0, tutDone = 0, walked = 0; bool showKeys = false; int capture = -1; /* action waiting for a key, or -1 */ float safe = 0; int part = 0, stage = 0, wave = 0, kills = 0, heads = 0, shots = 0, hits = 0; float partT = 0, waveT = 0, skip = 0, rescue = 0, extract = -1; std::vector<std::pair<float, std::function<void()>>> later; RenderScene scene; bool cut = true; float menuSel = 0; uint32_t nextId = 1; float hum = 0;
     vec3 shipPos; float shipYaw = 0, shipRoll = 0; bool shipOn = false;
 
-    void init();                                    // uploads models, builds navigation
+    void init();                                    // after the first map is built
+    std::function<void(int)> travel; void useMap(int m); void mapReady(); // travel builds a map behind a loading screen
     void update(float dt, const Input& in);
     void buildScene(int w, int h);
     void hud(Ui& u, const Input& in); void alert(Enemy& e, float delay);
     // mission
-    void startCampaign(); void startHoldout(); void beginPart(int n); void carry(int n, size_t limit); void tutorial(float dt, const Input& in); const Tuning& tune() const; void missionUpdate(float dt, const Input& in); void say(int line, bool now = false); void toast(const std::wstring& s, bool gold); void onKill(Enemy& e, bool head); void toMenu(); void resetPlayer(vec3 p, float yaw);
+    void startCampaign(); void startSurvival(int map); void beginPart(int n); void carry(int n, size_t limit); void tutorial(float dt, const Input& in); const Tuning& tune() const; void missionUpdate(float dt, const Input& in); void say(int line, bool now = false); void toast(const std::wstring& s, bool gold); void onKill(Enemy& e, bool head); void toMenu(); void resetPlayer(vec3 p, float yaw);
     // player
     void playerUpdate(float dt, const Input& in); void hurtPlayer(float dmg, vec3 from, int attacker = -1); void restock(const Input& in); int lockWeapon = -1; bool meleeOnly = false; void viewModel(); void shoot(); mat4 camera() const; float fovY() const;
     // ai

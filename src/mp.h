@@ -18,7 +18,7 @@ struct Member {
     bool is(int f) const { return flags & f; }
 };
 struct Match {
-    int mode = G_OPERATION, phase = LOBBY, level = 1, machines = 0; float time = 0, phaseT = 0; int score[2] = {0, 0}, wave = 0, task = T_NONE, step = 0, stage = 0, stages = 0; float progress = 0; int carrier[2] = {-1, -1}; vec3 mark[4]; int marks = 0, winner = -1; bool won = false; uint32_t boss = 0;
+    int mode = G_OPERATION, map = 0, phase = LOBBY, level = 1, machines = 0; float time = 0, phaseT = 0; int score[2] = {0, 0}, wave = 0, task = T_NONE, step = 0, stage = 0, stages = 0; float progress = 0; int carrier[2] = {-1, -1}; vec3 mark[4]; int marks = 0, winner = -1; bool won = false; uint32_t boss = 0;
     const ModeInfo& info() const { return MODES[mode]; }
 };
 struct ChatLine { int from; std::wstring text; float t; };
@@ -30,7 +30,8 @@ extern const vec3 COLORS[net::MAX_PLAYERS]; extern const wchar_t* const TEAM_NAM
 
 bool inRoom(); bool playing(); bool host(); bool client(); bool coop(); bool hostile(int a, int b); vec3 colorOf(int id); int count(); int alivePlayers();
 void init(); void poll(float dt);                                    // every frame, menu included
-bool openRoom(); void quit(); void begin(); void setMode(int m); void switchTeam(); void say(const std::wstring& s);
+bool openRoom(); void quit(); void begin(); void setMode(int m); void setMap(int m); std::wstring waitingFor(); // names of players still loading the map
+    void switchTeam(); void say(const std::wstring& s);
 void update(float dt, const Input& in); Input gate(const Input& in); void deathCam(RenderScene& s); void draw(RenderScene& s);
 // called by the simulation
 void fillTargets(std::vector<Target>& out); vec3 eyeOf(int id);

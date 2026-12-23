@@ -55,7 +55,7 @@ void data(Peer& p, Reader& r) {
 }
 bool sameCode(std::wstring a) { std::wstring c; for (wchar_t ch : a) if (iswalnum(ch)) c += wchar_t(towupper(ch)); return c == secret; }
 void hostPacket(Addr from, Kind k, Reader& r) {
-    if (k == DISCOVER) { Room me; if (on.describe) on.describe(me); raw(from, head(ROOM).u8(PROTOCOL).str(me.name).str(me.host).u8(me.mode).u8(me.players).u8(me.phase).b); return; }
+    if (k == DISCOVER) { Room me; if (on.describe) on.describe(me); raw(from, head(ROOM).u8(PROTOCOL).str(me.name).str(me.host).u8(me.mode).u8(me.map).u8(me.players).u8(me.phase).b); return; }
     if (k == JOIN) { int ver = r.u8(); uint32_t nonce = r.u32(); std::wstring c = r.str(16), name = r.str(16); if (r.bad) return; auto refuse = [&](Refusal why) { raw(from, head(REFUSE).u32(nonce).u8(int(why)).b); }; uint32_t key = from.ip ^ uint32_t(from.port) * 65537u;
         if (auto it = admitted.find(key); it != admitted.end() && it->second.first == nonce && peers.count(it->second.second)) { auto& p = peers[it->second.second]; raw(from, head(WELCOME).u32(nonce).u32(p.token).u8(p.id).b); return; }
         if (ver != PROTOCOL) return refuse(Refusal::Version); auto& st = strikes[from.ip]; if (st.until > clock_) return refuse(Refusal::Blocked); if (!sameCode(c)) { if (++st.n >= 6) st = {0, clock_ + 20}; return refuse(Refusal::WrongCode); } st = {};
@@ -64,7 +64,7 @@ void hostPacket(Addr from, Kind k, Reader& r) {
 }
 void close(Refusal why) { peers.clear(); now = Role::Browsing; found.clear(); ask = 0; if (on.closed) on.closed(why); }
 void clientPacket(Addr from, Kind k, Reader& r) {
-    if (k == ROOM) { Room m; m.at = from; m.compatible = r.u8() == PROTOCOL; m.name = r.str(28); m.host = r.str(16); m.mode = r.u8(); m.players = r.u8(); m.phase = r.u8(); if (r.bad) return; for (auto& f : found) if (f.at.port == from.port && (f.at == from || (f.name == m.name && f.host == m.host && f.players == m.players && f.mode == m.mode && f.at.ip != from.ip && (from.ip >> 24 == 127 || f.at.ip >> 24 == 127 || f.age < .9f)))) { Addr keep = f.at; f = m; f.at = keep; return; } if (found.size() < 24) found.push_back(m); return; }
+    if (k == ROOM) { Room m; m.at = from; m.compatible = r.u8() == PROTOCOL; m.name = r.str(28); m.host = r.str(16); m.mode = r.u8(); m.map = r.u8(); m.players = r.u8(); m.phase = r.u8(); if (r.bad) return; for (auto& f : found) if (f.at.port == from.port && (f.at == from || (f.name == m.name && f.host == m.host && f.players == m.players && f.mode == m.mode && f.at.ip != from.ip && (from.ip >> 24 == 127 || f.at.ip >> 24 == 127 || f.age < .9f)))) { Addr keep = f.at; f = m; f.at = keep; return; } if (found.size() < 24) found.push_back(m); return; }
     if (now == Role::Joining && from == target.at) { uint32_t n = r.u32(); if (n != joinNonce) return; if (k == REFUSE) { int w = r.u8(); close(r.bad ? Refusal::Closed : Refusal(std::min(w, int(Refusal::Blocked)))); return; } if (k == WELCOME) { Peer p; p.id = 0; p.at = from; p.token = r.u32(); int me = r.u8(); if (r.bad) return; peers.clear(); peers[0] = p; now = Role::Client; if (on.welcomed) on.welcomed(me); } return; }
     if (now == Role::Client) { auto it = peers.find(0); if (it == peers.end() || !(it->second.at == from) || r.u32() != it->second.token) return; if (k == BYE) close(Refusal::Closed); else if (k == DATA) data(it->second, r); }
 }

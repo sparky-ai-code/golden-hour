@@ -106,15 +106,15 @@ void main(){float cr=1.;for(int i=0;i<3;i++){float v=vn((uv+fbm(uv,4,4,90+i)*.12
  o=vec4(smoothstep(.2,.8,fbm(uv,4,7,1)),fbm(uv,8,6,30),sat(cr*2.),vn(uv*256.,256,60));})";
 
 static const char* SKY_FS = R"(
-in vec2 uv; out vec4 o; layout(binding=0) uniform sampler2D tNoise;
+in vec2 uv; out vec4 o; layout(binding=0) uniform sampler2D tNoise; uniform vec4 uZen,uHor; // uZen.w = clouds
 float cl(vec2 p){float a=0.,w=.5;for(int i=0;i<6;i++){a+=w*texture(tNoise,p).y;p=p*2.03+.137;w*=.5;}return a;}
 void main(){float phi=(uv.x-.5)*2.*PI,th=uv.y*PI;vec3 d=vec3(sin(phi)*sin(th),cos(th),-cos(phi)*sin(th));
  vec3 s=uSunDir.xyz;float mu=dot(d,s),y=max(d.y,0.);
- vec3 zen=vec3(.045,.13,.36),hor=vec3(.50,.47,.42);vec3 c=mix(hor,zen,pow(sat(y*1.55),.5));
- float g=pow(sat(mu*.5+.5),6.);c+=vec3(1.,.60,.30)*g*.75*exp(-y*2.2);c+=vec3(1.,.74,.42)*pow(sat(mu),40.)*1.8;
- if(d.y>.015){vec2 p=d.xz/(d.y+.16)*.10;float w=cl(p*.55+.31);float n=cl(p*vec2(1.,1.5)+w*.35);float a=smoothstep(.47,.66,n)*smoothstep(.015,.14,d.y);
+ vec3 zen=uZen.rgb,hor=uHor.rgb,glow=uSunCol.rgb/vec3(13.6,9.,4.6);float lo=.62-uZen.w*.3;vec3 c=mix(hor,zen,pow(sat(y*1.55),.5));
+ float g=pow(sat(mu*.5+.5),6.);c+=glow*vec3(1.,.60,.30)*g*.75*exp(-y*2.2);c+=glow*vec3(1.,.74,.42)*pow(sat(mu),40.)*1.8;
+ if(d.y>.015){vec2 p=d.xz/(d.y+.16)*.10;float w=cl(p*.55+.31);float n=cl(p*vec2(1.,1.5)+w*.35);float a=smoothstep(lo,lo+.19,n)*smoothstep(.015,.14,d.y);
   float lit=sat((cl(p*vec2(1.,1.5)+w*.35+normalize(s.xz)*.018)-n)*-7.+.55);
-  vec3 cc=mix(vec3(.33,.32,.36),vec3(1.10,.90,.66),lit)+vec3(1.6,.95,.45)*pow(sat(mu),7.)*(1.-a*.5);c=mix(c,cc,a*.86);}
+  vec3 cc=mix(vec3(.33,.32,.36),vec3(1.10,.90,.66)*glow,lit)+glow*vec3(1.6,.95,.45)*pow(sat(mu),7.)*(1.-a*.5);c=mix(c,cc,a*.86);}
  if(d.y<0.)c=mix(hor*.8,vec3(.20,.17,.13),sat(-d.y*6.));
  o=vec4(c,1);})";
 

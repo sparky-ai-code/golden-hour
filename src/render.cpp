@@ -3,27 +3,26 @@
 #include "gl.h"
 #include "shaders.h"
 #include "world.h"
+#include <future>
 #include <map>
 
 [[noreturn]] void fatal(const std::string& msg);
 void note(const std::string& msg);
 Quality quality;
 namespace render {
-vec3 sunDir = norm({-.80f, .47f, .42f});
+vec3 sunDir;
 Stats stats; int failChecks = 0;
 bool still = false;
 namespace {
-const vec3 SUN(13.6f, 9.0f, 4.6f);
 constexpr int SHADOW = 4096, DYN = 1024, CUBE = 128, PROBES = 4;
 Prog pTex, pNoise, pSky, pGeo, pGeoSign, pDepth, pDepthSolid, pAO, pAOBlur, pVol, pLight, pGlass, pPart, pDecal, pTaa, pBlur, pDown, pUp, pExpo, pFinal, pUi;
 GLuint emptyVao, texA, texB, texNoise, texSky, texSign, texSun, texDyn, texGi[3], texCube, texExpo[2], fboSun, fboDyn, fboExpo[2], ubo, boneBuf, partBuf, uiVao, uiBuf, uiTex, texBones;
 int layer = 1024; // material texture size; halved on graphics cards that cannot hold the full set
 int expoCur = 0; uint32_t frameNo = 0; mat4 sunVP, prevVP; bool havePrev = false;
-struct GpuMesh { GLuint vao; int count; bool chunked = false; };
+struct GpuMesh { GLuint vao; int count; GLuint buf[2]; };
 std::vector<GpuMesh> meshes;
 struct Chunk { vec3 lo, hi; int first, count; float range; bool sign, wall; int part; }; // range = distance beyond which the chunk's triangles are sub-pixel
-std::vector<Chunk> chunks; int worldMesh = -1, glassMesh = -1;
-const vec3 PROBE_POS[PROBES] = {{0, 2.2f, -6}, {.5f, 2.2f, -31}, {-11, 1.7f, -49}, {2, 2.6f, -73}};
+std::vector<Chunk> chunks, panes; int worldMesh = -1, glassMesh = -1;
 
 struct FrameUbo { mat4 VP, invVP, prevVP, vmVP, invVmVP, sunVP, dynVP, view; float cam[4], sun[4], sunCol[4], res[4], jit[4], giLo[4], giSize[4]; float lp[24][4], lc[24][4], probe[4][4], misc[4]; };
 struct Tex { GLuint id = 0, fbo = 0; int w = 0, h = 0; };
@@ -45,11 +44,11 @@ void resize(Targets& t, int w, int h) {
 }
 Prog prog(const char* n, const char* vs, const std::string& fs) { return {buildProgram(n, std::string(COMMON) + vs, fs.empty() ? "" : std::string(COMMON) + fs)}; }
 void full(GLuint fbo, int w, int h) { glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h); glBindVertexArray(emptyVao); glDrawArrays(GL_TRIANGLES, 0, 3); }
-GLuint vertexArray(const Mesh& m) {
+GpuMesh vertexArray(const Mesh& m) {
     GLuint b[2], a; glCreateBuffers(2, b); glNamedBufferData(b[0], GLsizeiptr(std::max<size_t>(1, m.v.size()) * sizeof(Vertex)), m.v.empty() ? nullptr : m.v.data(), GL_STATIC_DRAW); glNamedBufferData(b[1], GLsizeiptr(std::max<size_t>(1, m.i.size()) * 4), m.i.empty() ? nullptr : m.i.data(), GL_STATIC_DRAW);
     glCreateVertexArrays(1, &a); glVertexArrayVertexBuffer(a, 0, b[0], 0, sizeof(Vertex)); glVertexArrayElementBuffer(a, b[1]);
     for (int k = 0; k < 5; k++) { glEnableVertexArrayAttrib(a, k); glVertexArrayAttribBinding(a, k, 0); }
-    glVertexArrayAttribFormat(a, 0, 3, GL_FLOAT, 0, 0); glVertexArrayAttribFormat(a, 1, 4, GL_INT_2_10_10_10_REV, 1, 12); glVertexArrayAttribFormat(a, 2, 2, GL_FLOAT, 0, 16); glVertexArrayAttribFormat(a, 3, 4, GL_UNSIGNED_BYTE, 1, 24); glVertexArrayAttribFormat(a, 4, 4, GL_UNSIGNED_BYTE, 0, 28); return a;
+    glVertexArrayAttribFormat(a, 0, 3, GL_FLOAT, 0, 0); glVertexArrayAttribFormat(a, 1, 4, GL_INT_2_10_10_10_REV, 1, 12); glVertexArrayAttribFormat(a, 2, 2, GL_FLOAT, 0, 16); glVertexArrayAttribFormat(a, 3, 4, GL_UNSIGNED_BYTE, 1, 24); glVertexArrayAttribFormat(a, 4, 4, GL_UNSIGNED_BYTE, 0, 28); return {a, int(m.i.size()), {b[0], b[1]}};
 }
 void uploadBones(const std::vector<mat4>& b) { glNamedBufferData(boneBuf, GLsizeiptr(b.size() * sizeof(mat4)), b.data(), GL_STREAM_DRAW); glTextureBuffer(texBones, GL_RGBA32F, boneBuf); glBindTextureUnit(13, texBones); }
 // Group world triangles into small squares so off-screen parts of town are skipped.
@@ -58,7 +57,9 @@ void uploadWorld() {
     for (size_t t = 0; t < m.i.size(); t += 3) { vec3 c = (m.v[m.i[t]].p + m.v[m.i[t + 1]].p + m.v[m.i[t + 2]].p) / 3; int col = vis::column(c); bool far_ = col < 0 || col >= vis::NEAR_SIDE * vis::NEAR_SIDE; const Vertex &p = m.v[m.i[t]], &q = m.v[m.i[t + 1]], &r = m.v[m.i[t + 2]]; float edge = std::max(len(p.p - q.p), std::max(len(q.p - r.p), len(r.p - p.p))); int lod = p.mat == M_SIGN ? 3 : far_ || edge > vis::SMALL || p.mat == M_EMISSIVE ? 0 : edge > .085f || p.mat == M_LEAF || p.mat == M_CARPAINT ? 1 : 2; auto& v = cells[{lod, col}]; v.insert(v.end(), {m.i[t], m.i[t + 1], m.i[t + 2]}); }
     Mesh out; out.v = m.v; chunks.clear();
     for (auto& [k, v] : cells) { Chunk c{vec3(1e9f), vec3(-1e9f), int(out.i.size()), int(v.size()), RANGE[k[0]], k[0] == 3, k[0] == 0, vis::part(k[1], k[0])}; for (uint32_t i : v) { c.lo = vmin(c.lo, m.v[i].p); c.hi = vmax(c.hi, m.v[i].p); } chunks.push_back(c); out.i.insert(out.i.end(), v.begin(), v.end()); }
-    worldMesh = int(meshes.size()); meshes.push_back({vertexArray(out), int(out.i.size()), true}); glassMesh = upload(world.glass);
+    auto put = [](int& slot, const Mesh& mesh) { if (slot < 0) { slot = upload(mesh); return; } GpuMesh& old = meshes[size_t(slot)]; glDeleteVertexArrays(1, &old.vao); glDeleteBuffers(2, old.buf); old = vertexArray(mesh); }; put(worldMesh, out);
+    const Mesh& g = world.glass; std::map<int, std::vector<uint32_t>> squares; for (size_t t = 0; t < g.i.size(); t += 3) { auto& v = squares[vis::column((g.v[g.i[t]].p + g.v[g.i[t + 1]].p + g.v[g.i[t + 2]].p) / 3)]; v.insert(v.end(), {g.i[t], g.i[t + 1], g.i[t + 2]}); } Mesh gl; gl.v = g.v; panes.clear();
+    for (auto& [k, v] : squares) { Chunk c{vec3(1e9f), vec3(-1e9f), int(gl.i.size()), int(v.size()), 1e9f, false, false, -1}; for (uint32_t i : v) { c.lo = vmin(c.lo, g.v[i].p); c.hi = vmax(c.hi, g.v[i].p); } panes.push_back(c); gl.i.insert(gl.i.end(), v.begin(), v.end()); } put(glassMesh, gl);
     fprintf(stderr, "world: %zu triangles, %zu chunks, %zu solids\n", out.i.size() / 3, chunks.size(), world.solids.size());
 }
 float drawReach = 1; // small details are dropped nearer when the picture is too coarse to show them
@@ -99,9 +100,9 @@ void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 p
     mat4 pv = havePrev && !capture ? prevVP : clean; { mat4 j; j.m[0] = 1; for (int c = 0; c < 4; c++) { pv.m[c * 4] += jm.m[12] * pv.m[c * 4 + 3]; pv.m[c * 4 + 1] += jm.m[13] * pv.m[c * 4 + 3]; } }
     u.VP = proj * view; u.invVP = inverse(u.VP); u.prevVP = pv; u.vmVP = projVm * view; u.invVmVP = inverse(u.vmVP); u.sunVP = sunVP; u.view = view; vec3 eye = drawEye = rigidInverse(view).col(3); seen = capture ? nullptr : vis::from(eye); drawReach = capture ? 1 : clampf(float(h) / 640, .4f, 1) * (quality.light ? .75f : 1);
     vec3 dc = eye + rigidInverse(view).dir({0, 0, -1}) * 12; mat4 dv = sunView(dc); { float tx = 44.f / DYN; dv.m[12] = std::floor(dv.m[12] / tx) * tx; dv.m[13] = std::floor(dv.m[13] / tx) * tx; } u.dynVP = ortho(44, 44, 40, 180) * dv;
-    put(u.cam, eye, s.time); put(u.sun, sunDir, float(still ? 0 : frameNo & 1023)); put(u.sunCol, SUN, 1); u.res[0] = float(w); u.res[1] = float(h); u.res[2] = 1.f / w; u.res[3] = 1.f / h; put(u.jit, {jit.x, jit.y, 0}, 0); put(u.giLo, giInfo.lo, 0); put(u.giSize, giInfo.size, 0);
+    put(u.cam, eye, s.time); put(u.sun, sunDir, float(still ? 0 : frameNo & 1023)); put(u.sunCol, world.info().sky.sun, world.info().sky.haze); u.res[0] = float(w); u.res[1] = float(h); u.res[2] = 1.f / w; u.res[3] = 1.f / h; put(u.jit, {jit.x, jit.y, 0}, 0); put(u.giLo, giInfo.lo, 0); put(u.giSize, giInfo.size, 0);
     std::vector<PointLight> L = s.lights; { std::vector<PointLight> st; for (auto& l : world.lamps) { float fl = l.fire ? 1 + .25f * std::sin(s.time * 13 + l.p.x) + .2f * std::sin(s.time * 29) : 1; st.push_back({l.p, l.r, l.col * fl}); } std::sort(st.begin(), st.end(), [&](auto& a, auto& b) { return len(a.p - eye) - a.r < len(b.p - eye) - b.r; }); std::erase_if(st, [&](auto& l) { return outside(clean, l.p - vec3(l.r), l.p + vec3(l.r)); }); for (auto& l : st) if (L.size() < 24) L.push_back(l); }
-    int nl = int(std::min<size_t>(24, L.size())); for (int k = 0; k < nl; k++) { put(u.lp[k], L[k].p, L[k].r); put(u.lc[k], L[k].c, 0); } for (int k = 0; k < PROBES; k++) put(u.probe[k], PROBE_POS[k], 0);
+    int nl = int(std::min<size_t>(24, L.size())); for (int k = 0; k < nl; k++) { put(u.lp[k], L[k].p, L[k].r); put(u.lc[k], L[k].c, 0); } for (int k = 0; k < PROBES; k++) put(u.probe[k], world.info().probe[k], 0);
     u.misc[0] = float(nl); u.misc[1] = quality.blur; u.misc[2] = quality.light && !capture; u.misc[3] = 0; glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
     uploadBones(s.bones);
 
@@ -127,7 +128,7 @@ void scene(Targets& t, const RenderScene& s, const mat4& view, mat4 proj, mat4 p
     pLight.use(); pLight.i("uCapture", capture); full(t.lit.fbo, w, h); mark("lighting");
     if (!capture) {
         glBindFramebuffer(GL_FRAMEBUFFER, t.over); glEnable(GL_DEPTH_TEST); glDepthMask(0); glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE); glDepthRange(0, .5);
-        pGlass.use(); pGlass.m("uMVP", u.VP.m); drawList(pGlass, {{glassMesh, 0}}); glDepthRange(0, 1);
+        pGlass.use(); pGlass.m("uMVP", u.VP.m); pGlass.i("uBase", 0); pGlass.i("uStride", 0); glBindVertexArray(meshes[size_t(glassMesh)].vao); for (auto& c : panes) if (!outside(u.VP, c.lo, c.hi)) glDrawElements(GL_TRIANGLES, c.count, GL_UNSIGNED_INT, (const void*)(intptr_t)(size_t(c.first) * 4)); glDepthRange(0, 1);
         if (!s.parts.empty()) { glDisable(GL_DEPTH_TEST); glBindFramebuffer(GL_FRAMEBUFFER, t.lit.fbo); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glNamedBufferData(partBuf, GLsizeiptr(s.parts.size() * sizeof(PartGpu)), s.parts.data(), GL_STREAM_DRAW); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, partBuf); glBindTextureUnit(0, t.depth.id); glBindTextureUnit(2, texNoise); pPart.use(); glBindVertexArray(emptyVao); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(s.parts.size())); }
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); prevVP = clean; havePrev = true; mark("glass and particles");
     }
@@ -157,27 +158,28 @@ void initMaterials() {
     if (GLint kb = 0; glGetIntegerv(0x9047, &kb), glGetError() == GL_NO_ERROR && kb > 0) { note("graphics memory: " + std::to_string(kb / 1024) + " MB"); if (kb < 1200000) layer = 512; } // NVIDIA reports dedicated memory; other makers have no equal, so for them the checks below decide
     while (!materials() && lighter()) {}
     glCreateTextures(GL_TEXTURE_2D, 1, &texNoise); glTextureStorage2D(texNoise, 11, GL_RGBA8, 1024, 1024); glTextureParameteri(texNoise, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); GLuint f1; glCreateFramebuffers(1, &f1); glNamedFramebufferTexture(f1, GL_COLOR_ATTACHMENT0, texNoise, 0); pNoise.use(); full(f1, 1024, 1024); glGenerateTextureMipmap(texNoise);
-    glCreateTextures(GL_TEXTURE_2D, 1, &texSky); glTextureStorage2D(texSky, 11, GL_RGBA16F, 2048, 1024); glTextureParameteri(texSky, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameteri(texSky, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); glNamedFramebufferTexture(f1, GL_COLOR_ATTACHMENT0, texSky, 0); FrameUbo u{}; put(u.sun, sunDir, 0); glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindTextureUnit(0, texNoise); pSky.use(); full(f1, 2048, 1024); glGenerateTextureMipmap(texSky);
+    glCreateTextures(GL_TEXTURE_2D, 1, &texSky); glTextureStorage2D(texSky, 11, GL_RGBA16F, 2048, 1024); glTextureParameteri(texSky, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameteri(texSky, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); glDeleteFramebuffers(1, &f1);
     auto px = renderSignAtlas(); glCreateTextures(GL_TEXTURE_2D, 1, &texSign); glTextureStorage2D(texSign, 8, GL_RGBA8, SIGN_ATLAS, SIGN_ATLAS); glTextureSubImage2D(texSign, 0, 0, 0, SIGN_ATLAS, SIGN_ATLAS, GL_RGBA, GL_UNSIGNED_BYTE, px.data()); glTextureParameteri(texSign, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTextureParameterf(texSign, GL_TEXTURE_MAX_ANISOTROPY, 8); glGenerateTextureMipmap(texSign);
     texSun = shadowTex(SHADOW); texDyn = shadowTex(DYN); glCreateFramebuffers(1, &fboSun); glNamedFramebufferTexture(fboSun, GL_DEPTH_ATTACHMENT, texSun, 0); glCreateFramebuffers(1, &fboDyn); glNamedFramebufferTexture(fboDyn, GL_DEPTH_ATTACHMENT, texDyn, 0); GLenum none = GL_NONE; glNamedFramebufferDrawBuffers(fboSun, 1, &none); glNamedFramebufferDrawBuffers(fboDyn, 1, &none);
     for (int k = 0; k < 2; k++) { glCreateTextures(GL_TEXTURE_2D, 1, &texExpo[k]); glTextureStorage2D(texExpo[k], 1, GL_R32F, 1, 1); glCreateFramebuffers(1, &fboExpo[k]); glNamedFramebufferTexture(fboExpo[k], GL_COLOR_ATTACHMENT0, texExpo[k], 0); }
     glCreateTextures(GL_TEXTURE_CUBE_MAP_ARRAY, 1, &texCube); glTextureStorage3D(texCube, 8, GL_RGBA16F, CUBE, CUBE, 6 * PROBES); glTextureParameteri(texCube, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 }
-void initWorld() {
+void initWorld(const std::function<void()>& waiting) {
+    const Sky& k = world.info().sky; sunDir = k.sunDir; { GLuint f; glCreateFramebuffers(1, &f); glNamedFramebufferTexture(f, GL_COLOR_ATTACHMENT0, texSky, 0); FrameUbo u{}; put(u.sun, sunDir, 0); put(u.sunCol, k.sun, 1); glNamedBufferSubData(ubo, 0, sizeof u, &u); glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo); glBindTextureUnit(0, texNoise); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); pSky.use(); pSky.f4("uZen", k.zenith.x, k.zenith.y, k.zenith.z, k.cloud); pSky.f4("uHor", k.horizon.x, k.horizon.y, k.horizon.z, 0); full(f, 2048, 1024); glGenerateTextureMipmap(texSky); glDeleteFramebuffers(1, &f); }
     uploadWorld();
     vec3 lo(1e9f), hi(-1e9f); mat4 v = sunView({0, 0, -46}); for (int k = 0; k < 8; k++) { vec3 p = v.point({k & 1 ? 38.f : -38.f, k & 2 ? 20.f : -3.f, k & 4 ? 14.f : -106.f}); lo = vmin(lo, p); hi = vmax(hi, p); }
     v = T(-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, 0) * v; sunVP = ortho(hi.x - lo.x, hi.y - lo.y, -hi.z - 60, -lo.z + 5) * v;
     uploadBones({mat4()}); float one = 1; glClearNamedFramebufferfv(fboSun, GL_DEPTH, 0, &one); glBindFramebuffer(GL_FRAMEBUFFER, fboSun); glViewport(0, 0, SHADOW, SHADOW); glEnable(GL_DEPTH_TEST); glDepthMask(1); glDepthFunc(GL_LESS); glDisable(GL_CULL_FACE); pDepth.use(); pDepth.m("uMVP", sunVP.m); pDepth.i("uBase", 0); pDepth.i("uStride", 0); glBindTextureUnit(4, texSign); drawWorld(nullptr);
     const int lod = 5, sw = 2048 >> lod, sh = 1024 >> lod; std::vector<vec3> sky(size_t(sw) * sh); std::vector<float> raw(sky.size() * 4); glBindTexture(GL_TEXTURE_2D, texSky); glGetTexImage(GL_TEXTURE_2D, lod, GL_RGBA, GL_FLOAT, raw.data()); for (size_t k = 0; k < sky.size(); k++) sky[k] = {raw[k * 4], raw[k * 4 + 1], raw[k * 4 + 2]};
-    giInfo = bakeGi(sunDir, SUN, sky, sw, sh);
+    auto light = std::async(std::launch::async, [&] { return bakeGi(sunDir, world.info().sky.sun, sky, sw, sh); }); while (light.wait_for(std::chrono::milliseconds(16)) != std::future_status::ready) if (waiting) waiting(); giInfo = light.get(); if (texGi[0]) glDeleteTextures(3, texGi);
     for (int c = 0; c < 3; c++) { glCreateTextures(GL_TEXTURE_3D, 1, &texGi[c]); glTextureStorage3D(texGi[c], 1, GL_RGBA16F, giInfo.nx, giInfo.ny, giInfo.nz); glTextureSubImage3D(texGi[c], 0, 0, 0, 0, giInfo.nx, giInfo.ny, giInfo.nz, GL_RGBA, GL_FLOAT, giInfo.sh[c].data()); for (GLenum e : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTextureParameteri(texGi[c], e, GL_CLAMP_TO_EDGE); glTextureParameteri(texGi[c], GL_TEXTURE_MIN_FILTER, GL_LINEAR); giInfo.sh[c].clear(); }
 }
 void bakeProbes() {
     resize(cubeT, CUBE, CUBE); RenderScene s; GLuint rd; glCreateFramebuffers(1, &rd); GLuint dst; glCreateFramebuffers(1, &dst);
     static const vec3 F[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}, U[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
-    for (;;) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(PROBE_POS[0], F[5], U[5])), proj, proj, true); if (townDrawn(cubeT)) break; if (!lighter()) fatal("This PC's graphics card could not draw the town.\n\nUpdating the graphics driver may fix it. Details are in GoldenHour-log.txt, next to the game."); materials(); }
+    for (;;) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(world.info().probe[0], F[5], U[5])), proj, proj, true); if (townDrawn(cubeT)) break; if (!lighter()) fatal("This PC's graphics card could not draw the town.\n\nUpdating the graphics driver may fix it. Details are in GoldenHour-log.txt, next to the game."); materials(); }
     note("town check passed, textures " + std::to_string(layer));
-    for (int p = 0; p < PROBES; p++) for (int f = 0; f < 6; f++) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(PROBE_POS[p], F[f], U[f])), proj, proj, true); glNamedFramebufferTextureLayer(dst, GL_COLOR_ATTACHMENT0, texCube, 0, p * 6 + f); glBlitNamedFramebuffer(cubeT.lit.fbo, dst, 0, 0, CUBE, CUBE, 0, 0, CUBE, CUBE, GL_COLOR_BUFFER_BIT, GL_NEAREST); }
+    for (int p = 0; p < PROBES; p++) for (int f = 0; f < 6; f++) { mat4 proj = perspective(PI / 2, 1, .05f); scene(cubeT, s, rigidInverse(lookAlong(world.info().probe[p], F[f], U[f])), proj, proj, true); glNamedFramebufferTextureLayer(dst, GL_COLOR_ATTACHMENT0, texCube, 0, p * 6 + f); glBlitNamedFramebuffer(cubeT.lit.fbo, dst, 0, 0, CUBE, CUBE, 0, 0, CUBE, CUBE, GL_COLOR_BUFFER_BIT, GL_NEAREST); }
     glGenerateTextureMipmap(texCube); havePrev = false;
 }
 void lookAround(const std::vector<vec3>& eyes, int boxes, int boxCount, std::vector<uint32_t>& hit) {
@@ -193,7 +195,7 @@ void lookAround(const std::vector<vec3>& eyes, int boxes, int boxCount, std::vec
     glMemoryBarrier(0x200); /* GL_BUFFER_UPDATE_BARRIER_BIT */ glGetNamedBufferSubData(buf, 0, GLsizeiptr(hit.size() * 4), hit.data()); glPolygonOffset(0, 0); glDepthMask(1);
 }
 void readDepth(std::vector<float>& d) { d.resize(size_t(mainT.w) * size_t(mainT.h)); glBindFramebuffer(GL_FRAMEBUFFER, mainT.gbuf); glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(0, 0, mainT.w, mainT.h, GL_DEPTH_COMPONENT, GL_FLOAT, d.data()); }
-int upload(const Mesh& m) { meshes.push_back({vertexArray(m), int(m.i.size())}); return int(meshes.size()) - 1; }
+int upload(const Mesh& m) { meshes.push_back(vertexArray(m)); return int(meshes.size()) - 1; }
 
 void frame(const RenderScene& s, int W, int H, unsigned out) {
     static GLuint q[2][4]; static int qi = 0; static bool started = false; if (!started) { glGenQueries(4, q[0]); glGenQueries(4, q[1]); started = true; } else if (frameNo > 3) { GLuint64 a = 0, b = 0; glGetQueryObjectui64v(q[0][(qi + 1) % 4], GL_QUERY_RESULT, &a); glGetQueryObjectui64v(q[1][(qi + 1) % 4], GL_QUERY_RESULT, &b); if (b > a) stats.gpuMs = float(b - a) * 1e-6f; }

@@ -1,6 +1,7 @@
 // Deferred renderer: G-buffer, baked bounce light, screen-space reflections, volumetric sun, TAA, film grade.
 #pragma once
 #include "mesh.h"
+#include <functional>
 
 struct Draw { int mesh; int bone; int stride = 0, count = 1; vec3 c; float r = 0; }; // c, r = bounds, so it is skipped when out of sight (r = 0: always drawn); with stride 1 each copy sits at its own matrix.          // bone = first matrix index in RenderScene::bones
 struct PointLight { vec3 p; float r; vec3 c; };
@@ -28,7 +29,7 @@ extern Quality quality;
 namespace render {
 void initCore();                    // shaders and UI, enough for the loading screen
 void initMaterials();
-void initWorld();                   // uploads world mesh, sun shadow, GI volume texture
+void initWorld(const std::function<void()>& waiting); // uploads the current map, paints its sky, bakes sun shadow and bounced light; calls `waiting` meanwhile
 void bakeProbes();                  // needs everything above
 int upload(const Mesh& m);
 void frame(const RenderScene& s, int w, int h, unsigned target = 0);

@@ -5,7 +5,7 @@
 #include <map>
 
 namespace net {
-constexpr int MAX_PLAYERS = 10, PROTOCOL = 1;
+constexpr int MAX_PLAYERS = 10, PROTOCOL = 2;
 
 struct Writer {
     std::vector<uint8_t> b;
@@ -34,7 +34,7 @@ struct Reader { // never reads past the end; `bad` latches so a malformed packet
 };
 
 struct Addr { uint32_t ip = 0; uint16_t port = 0; bool operator==(const Addr&) const = default; auto operator<=>(const Addr&) const = default; }; // host byte order
-struct Room { Addr at; std::wstring name, host; int mode = 0, players = 0, phase = 0; bool compatible = true; float age = 0; };
+struct Room { Addr at; std::wstring name, host; int mode = 0, map = 0, players = 0, phase = 0; bool compatible = true; float age = 0; };
 enum class Role { Off, Browsing, Joining, Client, Host };
 enum class Refusal { None, WrongCode, Full, Version, Closed, NoAnswer, Blocked };
 

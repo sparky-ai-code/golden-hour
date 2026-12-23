@@ -2,9 +2,9 @@
 #include "mp.h"
 struct WeaponDef { const wchar_t* name; int mag, reserve; float interval, damage; bool autoFire; float reload, hip, aim, kick; vec3 hipPos, adsPos, muzzle; float zoom; Sfx sfx; };
 static const WeaponDef DEF[W_COUNT] = {
-    {L"MK-7 VESPER", 30, 270, .082f, 27, true, 2.15f, .021f, .0016f, 1, {.146f, -.182f, -.345f}, {0, -.123f, -.172f}, {0, .046f, -.65f}, .80f, A_RIFLE},
-    {L"SCIROCCO 9", 15, 120, .145f, 34, false, 1.55f, .017f, .0028f, 1.25f, {.112f, -.128f, -.44f}, {0, -.056f, -.47f}, {0, .032f, -.17f}, .86f, A_PISTOL},
-    {L"TRAMONTANA 12", 7, 56, .82f, 15, false, .52f, .050f, .032f, 3.2f, {.140f, -.170f, -.345f}, {0, -.084f, -.24f}, {0, .050f, -.63f}, .88f, A_SHOTGUN}};
+    {L"RIFLE", 30, 270, .082f, 27, true, 2.15f, .021f, .0016f, 1, {.146f, -.182f, -.345f}, {0, -.123f, -.172f}, {0, .046f, -.65f}, .80f, A_RIFLE},
+    {L"PISTOL", 15, 120, .145f, 34, false, 1.55f, .017f, .0028f, 1.25f, {.112f, -.128f, -.44f}, {0, -.056f, -.47f}, {0, .032f, -.17f}, .86f, A_PISTOL},
+    {L"SHOTGUN", 7, 56, .82f, 15, false, .52f, .050f, .032f, 3.2f, {.140f, -.170f, -.345f}, {0, -.084f, -.24f}, {0, .050f, -.63f}, .88f, A_SHOTGUN}};
 const wchar_t* weaponName(int w) { return DEF[w].name; }
 int weaponMag(int w) { return DEF[w].mag; }
 float weaponDamage(int w) { return DEF[w].damage; }

@@ -2,7 +2,7 @@
 #include "gl.h"
 #include "world.h"
 
-static const int R4[S_COUNT][4] = {{0, 0, 1024, 512}, {0, 512, 1024, 400}, {1024, 0, 512, 700}, {1536, 0, 400, 720}, {0, 920, 1024, 512}, {1024, 720, 512, 256}, {1024, 1000, 512, 512}, {1536, 1000, 512, 512}, {0, 1440, 1024, 256}, {0, 1700, 512, 128}};
+static const int R4[S_COUNT][4] = {{0, 0, 1024, 512}, {0, 512, 1024, 400}, {1024, 0, 512, 700}, {1536, 0, 400, 720}, {0, 920, 1024, 512}, {1024, 720, 512, 256}, {1024, 1000, 512, 512}, {1536, 1000, 512, 512}, {0, 1440, 1024, 256}, {0, 1700, 512, 128}, {1024, 1530, 1024, 320}, {1024, 1860, 1024, 180}, {0, 1840, 512, 200}};
 UvRect signUv(Sign s) { const int* r = R4[s]; float k = 1.f / SIGN_ATLAS; return {r[0] * k, r[1] * k, (r[0] + r[2]) * k, (r[1] + r[3]) * k}; }
 
 namespace {
@@ -46,6 +46,9 @@ std::vector<uint32_t> renderSignAtlas() {
     { auto [x, y] = org(S_ROSE); c.disc(x + 256, y + 256, 254); c.flush(112, 92, 68); static const int col[6][3] = {{168, 58, 40}, {196, 134, 44}, {52, 82, 120}, {78, 112, 72}, {150, 78, 92}, {206, 168, 92}}; for (int k = 0; k < 12; k++) { double a = k * PI / 6; POINT p[4] = {{x + 256 + int(70 * std::cos(a - .18)), y + 256 + int(70 * std::sin(a - .18))}, {x + 256 + int(222 * std::cos(a - .20)), y + 256 + int(222 * std::sin(a - .20))}, {x + 256 + int(222 * std::cos(a + .20)), y + 256 + int(222 * std::sin(a + .20))}, {x + 256 + int(70 * std::cos(a + .18)), y + 256 + int(70 * std::sin(a + .18))}}; SetDCBrushColor(c.dc, 0xffffff); Polygon(c.dc, p, 4); c.flush(col[k % 6][0], col[k % 6][1], col[k % 6][2]); } c.disc(x + 256, y + 256, 48); c.flush(200, 120, 50); }
     { auto [x, y] = org(S_GUN); c.text(L"MK-7 \"VESPER\"", x + 360, y + 60, 84, L"Arial", 800); c.text(L"5.7\u00d728   SAFE   SEMI   AUTO", x + 360, y + 140, 48, L"Arial", 700); c.text(L"N\u00b0 004417", x + 360, y + 204, 46, L"Arial", 700); c.flush(236, 234, 226); }
     { auto [x, y] = org(S_PISTOL); c.text(L"SCIROCCO 9", x + 256, y + 40, 60, L"Arial", 800); c.text(L"CAL. 9\u00d719   N\u00b0 1187", x + 256, y + 98, 34, L"Arial", 700); c.flush(220, 218, 210); }
+    { auto [x, y] = org(S_DOCK); c.rect(x, y, 1024, 320); c.flush(30, 66, 92); c.rect(x + 14, y + 14, 996, 292); c.rect(x + 24, y + 24, 976, 272, 0); c.text(L"MOLO 7", x + 512, y + 160, 210, L"Arial Black", 900, 10); c.flush(238, 230, 208); }
+    { auto [x, y] = org(S_STATION); c.rect(x, y, 1024, 180); c.flush(24, 52, 88); c.text(L"PORTO SOLENNE", x + 512, y + 90, 108, L"Arial", 800, 6); c.flush(244, 240, 228); }
+    { auto [x, y] = org(S_TRACK); c.rect(x, y, 512, 200); c.flush(24, 52, 88); c.text(L"BINARIO 2", x + 256, y + 100, 84, L"Arial", 800, 1); c.flush(244, 240, 228); }
     // Weathering: chip flecks out of painted signs so they sit on the wall.
     for (int s : {S_GRAFFITI, S_AURORA}) for (int j = 0; j < R4[s][3]; j++) for (int i = 0; i < R4[s][2]; i++) { float n = noise3({i * .028f, j * .028f, s * 7.f}) * .6f + noise3({i * .11f, j * .11f, 3}) * .4f; if (n > (s == S_AURORA ? .70f : .73f)) { uint32_t& p = px[size_t(R4[s][1] + j) * SIGN_ATLAS + R4[s][0] + i]; p &= 0xffffff; } }
     return px;

@@ -18,4 +18,6 @@
 116 RCDATA "v16.wav"
 117 RCDATA "v17.wav"
 118 RCDATA "v18.wav"
-SIGHT RCDATA "sight.bin"
+SIGHT0 RCDATA "sight0.bin"
+SIGHT1 RCDATA "sight1.bin"
+SIGHT2 RCDATA "sight2.bin"

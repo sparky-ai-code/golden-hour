@@ -1,0 +1,55 @@
+name: Sight lists
+
+# Works out what can be seen from every place on a map, after a map changed. Put the resulting files in assets/ and commit them.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["try/**"]
+    paths: [src/town.cpp, src/harbour.cpp, src/fortress.cpp, src/kit.cpp, src/vis.cpp]
+
+permissions:
+  contents: read
+
+jobs:
+  part:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        map: [1, 2]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-mesa
+      - run: ./build.sh
+      - run: |
+          cp /ucrt64/bin/opengl32.dll .
+          GALLIUM_DRIVER=llvmpipe ./GoldenHour.exe --map ${{ matrix.map }} --bake-sight part-${{ matrix.map }}-${{ matrix.part }}.bin --eyes 16 --shard ${{ matrix.part }} --shards 8
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.map }}-${{ matrix.part }}
+          path: part-*.bin
+          if-no-files-found: error
+
+  join:
+    needs: part
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - run: for m in 1 2; do python3 tests/sight_merge.py sight$m.bin parts/part-$m-*.bin; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sight-lists
+          path: sight*.bin
